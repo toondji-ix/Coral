@@ -2,6 +2,12 @@
 
 Bond is being moved from a local prototype to a Supabase-backed app in phases. The current build implements Phase 1: account authentication and private profile/love-language storage. The existing couple experience remains available as a separate local demo.
 
+## Delivery status
+
+Phase 1 is closed: magic-link and Google sign-in are confirmed working, a completed profile is present in the linked Supabase project, and owner-only profile row-level security was verified. Phase 2 is the next implementation milestone: secure partner invitations and couple creation.
+
+After saving a profile, the current Phase 1 build shows the saved state and explains that couple invitations are part of Phase 2. This is the current phase boundary; the authenticated profile flow does not yet enter the local demo or create a couple.
+
 ## Run locally
 
 ```bash
