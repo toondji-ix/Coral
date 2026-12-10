@@ -1,0 +1,43 @@
+# Bond
+
+Bond is being moved from a local prototype to a Supabase-backed app in phases. The current build implements Phase 1: account authentication and private profile/love-language storage. The existing couple experience remains available as a separate local demo.
+
+## Run locally
+
+```bash
+npm install
+```
+
+Copy `.env.example` to `.env` and add a Supabase project URL and publishable (or legacy anon) key:
+
+```env
+EXPO_PUBLIC_SUPABASE_URL=https://YOUR_PROJECT_ID.supabase.co
+EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY=YOUR_SUPABASE_PUBLISHABLE_KEY
+```
+
+Use `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` (recommended) or the legacy `EXPO_PUBLIC_SUPABASE_ANON_KEY`. These are client-side keys; never put a Supabase `service_role`/secret key in the app. `.env` is ignored by git. Without project settings, account sign-in is disabled and the local prototype demo remains available.
+
+Apply [`supabase/migrations/20261204170000_auth_profiles.sql`](./supabase/migrations/20261204170000_auth_profiles.sql) to your **development** Supabase project using the SQL Editor. It creates the profile table, auth-user trigger, and owner-only row-level security policies.
+
+Enable email sign-in and Google in Supabase **Authentication → Providers**. For Google, configure the OAuth client ID and secret in Supabase and add the callback URL shown by Supabase to the Google OAuth client's authorized redirect URIs. Add the app callback `bond://auth/callback` and your local web callback (usually `http://localhost:8081/auth/callback`) to the Supabase redirect URL allowlist. Expo Go may use an `exp://.../--/auth/callback` URL; allow the exact URL shown by the app during development. For native release/development builds, register the `bond` URL scheme with the OAuth provider and rebuild after changing native app configuration.
+
+Start Expo:
+
+```bash
+npm run start
+```
+
+Press `w` for web, or open the project in Expo Go. Use `npm run typecheck` to check TypeScript.
+
+## Phase 1 behavior
+
+- Email magic links and Google OAuth create/restore a Supabase Auth session. Native session tokens use Expo SecureStore (stored in bounded chunks when needed); web sessions use browser local storage.
+- The signed-in path loads and saves the authenticated user's profile and two love-language choices. The database policy only permits a user to read or change their own profile.
+- After profile setup, the app clearly indicates that couple invitations and shared features are subsequent phases. Signing out returns to authentication.
+- **Explore the local prototype demo** opens the earlier mock onboarding/chat/goals/check-in experience. Its data is local and is not connected to authenticated accounts.
+
+Live sign-in requires a user-configured Supabase project, provider credentials, and redirect allowlist. No hosted project is created by this codebase.
+
+## Before beta
+
+The app remains on Expo SDK 52 and the current dependency tree has unresolved `npm audit` findings. Review and resolve those findings, upgrading to a supported Expo SDK as needed, before beta or production release.
