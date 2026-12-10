@@ -75,6 +75,102 @@ export type Database = {
         };
         Relationships: [];
       };
+      trivia_rounds: {
+        Row: {
+          id: string;
+          couple_id: string;
+          message_id: string;
+          asker_id: string;
+          question: string;
+          category: string;
+          created_at: string;
+          answered_at: string | null;
+          revealed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          couple_id: string;
+          message_id: string;
+          asker_id: string;
+          question: string;
+          category: string;
+          created_at?: string;
+          answered_at?: string | null;
+          revealed_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          couple_id?: string;
+          message_id?: string;
+          asker_id?: string;
+          question?: string;
+          category?: string;
+          created_at?: string;
+          answered_at?: string | null;
+          revealed_at?: string | null;
+        };
+        Relationships: [];
+      };
+      trivia_secrets: {
+        Row: {
+          round_id: string;
+          expected_answer: string;
+        };
+        Insert: {
+          round_id: string;
+          expected_answer: string;
+        };
+        Update: {
+          round_id?: string;
+          expected_answer?: string;
+        };
+        Relationships: [];
+      };
+      trivia_responses: {
+        Row: {
+          round_id: string;
+          responder_id: string;
+          response: string;
+          created_at: string;
+        };
+        Insert: {
+          round_id: string;
+          responder_id: string;
+          response: string;
+          created_at?: string;
+        };
+        Update: {
+          round_id?: string;
+          responder_id?: string;
+          response?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      trivia_xp_awards: {
+        Row: {
+          round_id: string;
+          couple_id: string;
+          user_id: string;
+          points: number;
+          awarded_at: string;
+        };
+        Insert: {
+          round_id: string;
+          couple_id: string;
+          user_id: string;
+          points: number;
+          awarded_at?: string;
+        };
+        Update: {
+          round_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Relationships: [];
+      };
       message_reactions: {
         Row: {
           message_id: string;
@@ -236,6 +332,40 @@ export type Database = {
       set_message_reaction: {
         Args: { p_message_id: string; p_reaction: string | null };
         Returns: boolean;
+      };
+      create_trivia_question: {
+        Args: {
+          p_couple_id: string;
+          p_question: string;
+          p_category: string;
+          p_expected_answer: string;
+          p_client_nonce: string;
+        };
+        Returns: string;
+      };
+      submit_trivia_response: {
+        Args: { p_round_id: string; p_response: string };
+        Returns: boolean;
+      };
+      reveal_trivia_answer: {
+        Args: { p_round_id: string };
+        Returns: boolean;
+      };
+      get_trivia_history: {
+        Args: { p_couple_id: string; p_limit?: number };
+        Returns: {
+          id: string;
+          message_id: string;
+          couple_id: string;
+          asker_id: string;
+          question: string;
+          category: string;
+          created_at: string;
+          status: string;
+          expected_answer: string | null;
+          partner_response: string | null;
+          xp_awarded: number;
+        }[];
       };
     };
     Enums: Record<string, never>;

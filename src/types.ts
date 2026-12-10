@@ -79,6 +79,22 @@ export interface BondMessage {
   read?: boolean;
 }
 
+export type TriviaStatus = "waiting" | "answered" | "revealed";
+
+export interface TriviaRound {
+  id: string;
+  message_id: string;
+  couple_id: string;
+  asker_id: string;
+  question: string;
+  category: string;
+  created_at: string;
+  status: TriviaStatus;
+  expected_answer: string | null;
+  partner_response: string | null;
+  xp_awarded: number;
+}
+
 export type GoalStatus = "Active" | "Paused" | "Completed";
 
 export interface DuoGoal {

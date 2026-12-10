@@ -262,6 +262,16 @@ export function subscribeToChat(
       },
       onChange,
     )
+    .on(
+      "postgres_changes",
+      {
+        event: "*",
+        schema: "public",
+        table: "trivia_rounds",
+        filter: `couple_id=eq.${coupleId}`,
+      },
+      onChange,
+    )
     .on("broadcast", { event: "typing" }, (event) => {
       const payload = event.payload;
       if (

@@ -6,6 +6,8 @@ Bond is being moved from a local prototype to a Supabase-backed app in phases. P
 
 Phases 1–3 are closed: magic-link and Google sign-in are confirmed working, owner-only profile row-level security was verified, invitation/couple migration 3 is applied, and chat migration 4 is applied to the linked Supabase project. Authenticated two-account RLS, realtime, reactions, read receipts, and retry/idempotency behavior were verified against the linked project.
 
+Phase 4's private trivia question, response, reveal, history, and XP lifecycle is implemented. Trivia migration 5 is applied to the linked project; two-account database checks verified that answers remain hidden until reveal and that reveal awards 10 XP to each partner idempotently.
+
 After saving a profile, the app proceeds to partner setup. Once a couple is connected, signed-in users enter the persistent chat. The separate local prototype demo remains available.
 
 ## Run locally
@@ -29,8 +31,9 @@ Apply the migrations in order to your **development** Supabase project using the
 2. [`supabase/migrations/20261210110038_backfill_existing_auth_profiles.sql`](./supabase/migrations/20261210110038_backfill_existing_auth_profiles.sql) provisions profiles for existing auth accounts.
 3. [`supabase/migrations/20261210130000_partner_invitations.sql`](./supabase/migrations/20261210130000_partner_invitations.sql) adds private partner invitations, couple membership, invitation/acceptance RPCs, expiry, uniqueness constraints, and couple-member RLS.
 4. [`supabase/migrations/20261210143000_chat.sql`](./supabase/migrations/20261210143000_chat.sql) adds couple-scoped messages, reactions, read receipts, idempotency keys, RLS, private typing-broadcast policies, and Realtime publication registration.
+5. [`supabase/migrations/20261210161825_trivia_lifecycle.sql`](./supabase/migrations/20261210161825_trivia_lifecycle.sql) adds couple-scoped trivia rounds, private answers/responses, reveal-gated history, idempotent XP awards, and Realtime updates.
 
-The linked Coral project has migrations 1–4 applied. Apply migrations 1–4 in order to any other configured project before using the corresponding features.
+The linked Coral project has migrations 1–5 applied. Apply migrations 1–5 in order to any other configured project before using the corresponding features.
 
 Enable email sign-in and Google in Supabase **Authentication → Providers**. For Google, configure the OAuth client ID and secret in Supabase and add the callback URL shown by Supabase to the Google OAuth client's authorized redirect URIs. Add the app callback `bond://auth/callback` and your local web callback (usually `http://localhost:8081/auth/callback`) to the Supabase redirect URL allowlist. Expo Go may use an `exp://.../--/auth/callback` URL; allow the exact URL shown by the app during development. For native release/development builds, register the `bond` URL scheme with the OAuth provider and rebuild after changing native app configuration.
 
@@ -46,15 +49,15 @@ Press `w` for web, or open the project in Expo Go. Use `npm run typecheck` to ch
 
 Import the repository into Vercel or deploy it with the Vercel CLI. The project builds the web app with `npm run build:web` and serves the static export from `dist`. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the Vercel project's environment variables for Preview and Production deployments. These values are embedded in the client bundle; never use a Supabase secret or service-role key. Add the deployed Vercel URL (including its auth callback path as appropriate) to the Supabase Authentication redirect URL allowlist.
 
-## Phase 1–3 behavior
+## Phase 1–4 behavior
 
 - Email magic links and Google OAuth create/restore a Supabase Auth session. Native session tokens use Expo SecureStore (stored in bounded chunks when needed); web sessions use browser local storage.
 - The signed-in path loads and saves the authenticated user's profile and two love-language choices. The database policy only permits a user to read or change their own profile.
 - A completed profile can send a partner invitation by email. The recipient signs in with the invited email and accepts to create a couple. Invitations expire after seven days; a sender or recipient can cancel a pending invitation, and the sender can resend it. A person can belong to one active couple at a time.
 - Couple and membership data are readable only by active members. Invitation records are readable by their sender; recipient details are revealed only through an email-matched invitation RPC.
 - In the authenticated path, chat messages and heart reactions persist in Supabase; the feed refreshes from Realtime, read receipts are recorded, and private couple-channel broadcasts drive the typing indicator. Failed sends can be retried with the same idempotency key.
-- Chat supports text, appreciation, text-only memory, goal-idea, trivia-question, and weekly-check-in prompt cards. Trivia answers are deliberately excluded from chat payloads until the private answer/reveal lifecycle in Phase 4; goal tracking and check-in submissions remain later-phase work. Push notifications are not part of Phase 3.
-- Migration 4 must be applied before the authenticated chat can load. It is applied to the linked Coral project.
+- Chat supports text, appreciation, text-only memory, goal-idea, trivia-question, and weekly-check-in prompt cards. Trivia questions use a private answer and response lifecycle: only the asker can reveal, both answers stay hidden until reveal, completed rounds appear in trivia history, and each partner receives 10 XP once. Expected answers and partner responses never enter public chat payloads. Goal tracking and check-in submissions remain later-phase work. Push notifications are not part of Phase 3.
+- Migration 4 must be applied before authenticated chat can load, and migration 5 must be applied before authenticated trivia is available. Both are applied to the linked Coral project.
 - Signing out returns to authentication.
 - **Explore the local prototype demo** opens the earlier mock onboarding/chat/goals/check-in experience. Its data is local and is not connected to authenticated accounts.
 
@@ -62,4 +65,4 @@ Live sign-in requires a user-configured Supabase project, provider credentials, 
 
 ## Before beta
 
-The app remains on Expo SDK 52 and the current dependency tree has unresolved `npm audit` findings. Review and resolve those findings, upgrading to a supported Expo SDK as needed, before beta or production release.
+The app uses Expo SDK 58, and the manifest, lockfile, and installed packages are aligned. The current dependency tree reports three moderate `npm audit` findings; review and resolve them before beta or production release.

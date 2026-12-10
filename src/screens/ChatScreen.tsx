@@ -14,6 +14,7 @@ import {
   TextInput,
   View,
 } from "react-native";
+import type { ComponentRef } from "react";
 import { mockApi, mockIds } from "../services/mockApi";
 import {
   ChatSubscription,
@@ -31,8 +32,15 @@ import {
   CoupleSummary,
   MessageContent,
   MessageType,
+  TriviaRound,
 } from "../types";
 import { NotificationsSheet } from "../components/NotificationsSheet";
+import {
+  createTriviaQuestion,
+  loadTriviaHistory,
+  revealTriviaAnswer,
+  submitTriviaResponse,
+} from "../services/trivia";
 
 type ComposerKind =
   | "trivia"
@@ -92,15 +100,28 @@ function MessageCard({
   message,
   mine,
   partnerName,
+  currentUserId,
+  triviaRound,
+  triviaLoading,
+  triviaUnavailable,
+  onRespond,
   onReact,
   onReveal,
 }: {
   message: BondMessage;
   mine: boolean;
   partnerName: string;
+  currentUserId: string;
+  triviaRound?: TriviaRound;
+  triviaLoading: boolean;
+  triviaUnavailable: boolean;
+  onRespond: (roundId: string, response: string) => Promise<void>;
   onReact: () => void;
-  onReveal: () => void;
+  onReveal: (message: BondMessage, round?: TriviaRound) => void;
 }) {
+  const [triviaResponse, setTriviaResponse] = useState("");
+  const [submittingResponse, setSubmittingResponse] = useState(false);
+
   if (message.message_type === "SYSTEM") {
     return (
       <View style={styles.systemRow}>
@@ -112,8 +133,13 @@ function MessageCard({
   }
 
   if (message.message_type === "TRIVIA") {
-    const answered = message.content.status === "answered";
-    const revealed = message.content.status === "revealed";
+    const answered =
+      triviaRound?.status === "answered" || message.content.status === "answered";
+    const revealed =
+      triviaRound?.status === "revealed" || message.content.status === "revealed";
+    const canRespond =
+      triviaRound?.status === "waiting" &&
+      triviaRound.asker_id !== currentUserId;
     return (
       <Pressable
         onLongPress={onReact}
@@ -134,28 +160,106 @@ function MessageCard({
           <View style={styles.answerReveal}>
             <Text style={styles.answerLabel}>THE ANSWER</Text>
             <Text style={styles.answerText}>
-              {String(message.content.answer ?? "A little time together")}
+              {String(
+                triviaRound?.expected_answer ??
+                  message.content.answer ??
+                  "A little time together",
+              )}
             </Text>
-            <Text style={styles.xpLabel}>+10 XP · NICE KNOWING EACH OTHER</Text>
+            {triviaRound?.partner_response ? (
+              <>
+                <Text style={[styles.answerLabel, styles.responseLabel]}>
+                  {mine ? `${partnerName.toUpperCase()}'S ANSWER` : "YOUR ANSWER"}
+                </Text>
+                <Text style={styles.answerText}>{triviaRound.partner_response}</Text>
+              </>
+            ) : message.content.partner_answer ? (
+              <Text style={styles.answerText}>
+                {String(message.content.partner_answer)}
+              </Text>
+            ) : null}
+            <Text style={styles.xpLabel}>
+              +{triviaRound?.xp_awarded || 10} XP EACH · NICE KNOWING EACH OTHER
+            </Text>
           </View>
         ) : answered ? (
           <View style={styles.partnerAnswered}>
             <Text style={styles.partnerAnswerText}>
-              {partnerName} answered: “{String(message.content.partner_answer ?? "Something lovely")}”
+              {mine
+                ? `${partnerName} answered privately.`
+                : "Your answer is in. It stays private until the question is revealed."}
             </Text>
-            {mine && (
-              <Pressable onPress={onReveal} style={styles.revealButton}>
+            {mine && (triviaRound || message.content.status === "answered") && (
+              <Pressable
+                onPress={(event) => {
+                  event.stopPropagation();
+                  onReveal(message, triviaRound);
+                }}
+                style={styles.revealButton}
+              >
                 <Text style={styles.revealButtonText}>Reveal the answer</Text>
                 <Ionicons name="arrow-forward" size={14} color={colors.white} />
               </Pressable>
             )}
           </View>
-        ) : (
+        ) : canRespond ? null : (
           <View style={styles.waitingAnswer}>
             <ActivityIndicator size="small" color={colors.purple} />
-            <Text style={styles.waitingText}>Waiting for {partnerName}…</Text>
+            <Text style={styles.waitingText}>
+              {triviaLoading && !triviaRound
+                ? "Loading private trivia…"
+                : triviaUnavailable && !triviaRound
+                  ? "Trivia details couldn't load. Open history to retry."
+                : triviaRound
+                  ? `Waiting for ${partnerName}…`
+                  : message.content.status === "sent"
+                    ? `Waiting for ${partnerName}…`
+                    : "This earlier trivia question isn't interactive."}
+            </Text>
           </View>
         )}
+        {canRespond ? (
+          <View style={styles.triviaResponse}>
+            <TextInput
+              value={triviaResponse}
+              onChangeText={setTriviaResponse}
+              placeholder="Your answer, just between you two…"
+              placeholderTextColor={colors.muted}
+              style={styles.triviaResponseInput}
+              maxLength={1000}
+              accessibilityLabel="Your private trivia answer"
+              editable={!submittingResponse}
+              onPressIn={(event) => event.stopPropagation()}
+            />
+            <Pressable
+              onPress={async (event) => {
+                event.stopPropagation();
+                if (!triviaRound || !triviaResponse.trim()) return;
+                setSubmittingResponse(true);
+                try {
+                  await onRespond(triviaRound.id, triviaResponse.trim());
+                  setTriviaResponse("");
+                } catch {
+                  // The parent surfaces the request error while retaining this draft.
+                } finally {
+                  setSubmittingResponse(false);
+                }
+              }}
+              disabled={!triviaResponse.trim() || submittingResponse}
+              style={[
+                styles.triviaSubmitButton,
+                (!triviaResponse.trim() || submittingResponse) &&
+                  styles.triviaSubmitDisabled,
+              ]}
+            >
+              {submittingResponse ? (
+                <ActivityIndicator size="small" color={colors.white} />
+              ) : (
+                <Text style={styles.triviaSubmitText}>Send answer</Text>
+              )}
+            </Pressable>
+          </View>
+        ) : null}
         <ActivityMeta message={message} mine={mine} />
       </Pressable>
     );
@@ -329,6 +433,8 @@ export function ChatScreen({
   const [question, setQuestion] = useState("");
   const [answer, setAnswer] = useState("");
   const [category, setCategory] = useState("Favorites");
+  const [triviaHistoryVisible, setTriviaHistoryVisible] = useState(false);
+  const [triviaError, setTriviaError] = useState<string | null>(null);
   const [goalTitle, setGoalTitle] = useState("");
   const [goalDescription, setGoalDescription] = useState("");
   const [note, setNote] = useState("");
@@ -342,7 +448,7 @@ export function ChatScreen({
   const [connectionError, setConnectionError] = useState<string | null>(null);
   const [partnerTyping, setPartnerTyping] = useState(false);
   const [realtimeGeneration, setRealtimeGeneration] = useState(0);
-  const scrollRef = useRef<ScrollView>(null);
+  const scrollRef = useRef<ComponentRef<typeof ScrollView>>(null);
   const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const partnerTypingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const typingSent = useRef(false);
@@ -380,6 +486,7 @@ export function ChatScreen({
 
   useEffect(() => {
     setActivityError(null);
+    setTriviaError(null);
   }, [composer]);
 
   const messagesQuery = useQuery({
@@ -390,6 +497,16 @@ export function ChatScreen({
         : mockApi.listMessages(coupleId, partnerId),
     enabled: Boolean(coupleId && userId),
   });
+  const triviaHistoryQuery = useQuery({
+    queryKey: ["trivia-history", coupleId, userId],
+    queryFn: () => loadTriviaHistory(coupleId),
+    enabled: isAuthenticated,
+  });
+  const triviaRounds = triviaHistoryQuery.data ?? [];
+  const triviaRoundsByMessage = useMemo(
+    () => new Map(triviaRounds.map((round) => [round.message_id, round])),
+    [triviaRounds],
+  );
   const messages = useMemo(() => {
     if (isAuthenticated) return messagesQuery.data ?? [];
     const merged = new Map<string, BondMessage>();
@@ -399,6 +516,15 @@ export function ChatScreen({
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
   }, [isAuthenticated, localMessages, messagesQuery.data]);
+  const legacyTriviaMessages = useMemo(
+    () =>
+      messages.filter(
+        (message) =>
+          message.message_type === "TRIVIA" &&
+          !triviaRoundsByMessage.has(message.id),
+      ),
+    [messages, triviaRoundsByMessage],
+  );
 
   const readMutation = useMutation({
     mutationFn: (messageIds: string[]) =>
@@ -414,6 +540,37 @@ export function ChatScreen({
           : "Read receipts could not be updated.",
       );
       setReadRetryIds(messageIds);
+    },
+  });
+
+  const triviaResponseMutation = useMutation({
+    mutationFn: ({ roundId, response }: { roundId: string; response: string }) =>
+      submitTriviaResponse(roundId, response),
+    onSuccess: () => {
+      setTriviaError(null);
+      void queryClient.invalidateQueries({
+        queryKey: ["trivia-history", coupleId, userId],
+      });
+    },
+    onError: (error) => {
+      setTriviaError(
+        error instanceof Error ? error.message : "Your answer could not be sent.",
+      );
+    },
+  });
+
+  const triviaRevealMutation = useMutation({
+    mutationFn: (roundId: string) => revealTriviaAnswer(roundId),
+    onSuccess: () => {
+      setTriviaError(null);
+      void queryClient.invalidateQueries({
+        queryKey: ["trivia-history", coupleId, userId],
+      });
+    },
+    onError: (error) => {
+      setTriviaError(
+        error instanceof Error ? error.message : "The answer could not be revealed.",
+      );
     },
   });
 
@@ -450,6 +607,9 @@ export function ChatScreen({
         void queryClient.invalidateQueries({
           queryKey: ["messages", coupleId, userId],
         });
+        void queryClient.invalidateQueries({
+          queryKey: ["trivia-history", coupleId, userId],
+        });
       },
       (update) => {
         if (update.userId !== partnerId) return;
@@ -469,6 +629,9 @@ export function ChatScreen({
           setConnectionError(null);
           void queryClient.invalidateQueries({
             queryKey: ["messages", coupleId, userId],
+          });
+          void queryClient.invalidateQueries({
+            queryKey: ["trivia-history", coupleId, userId],
           });
         } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
           setConnectionError("Live chat is reconnecting.");
@@ -575,6 +738,46 @@ export function ChatScreen({
     return message;
   };
 
+  const submitTriviaQuestion = async () => {
+    if (posting) return;
+    setPosting(true);
+    setActivityError(null);
+    setTriviaError(null);
+    const content = {
+      question: question.trim(),
+      category,
+      expected_answer: answer.trim(),
+    };
+    try {
+      await createTriviaQuestion(
+        coupleId,
+        content.question,
+        content.category,
+        content.expected_answer,
+        getActivityNonce("TRIVIA", content),
+      );
+      activityNonce.current = null;
+      await Promise.all([
+        queryClient.invalidateQueries({
+          queryKey: ["messages", coupleId, userId],
+        }),
+        queryClient.invalidateQueries({
+          queryKey: ["trivia-history", coupleId, userId],
+        }),
+      ]);
+      setQuestion("");
+      setAnswer("");
+      setComposer(null);
+      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    } catch (error) {
+      setActivityError(
+        error instanceof Error ? error.message : "This question could not be shared.",
+      );
+    } finally {
+      setPosting(false);
+    }
+  };
+
   const getActivityNonce = (type: MessageType, content: MessageContent) => {
     const signature = `${type}:${JSON.stringify(content)}`;
     if (activityNonce.current?.signature === signature) {
@@ -590,16 +793,20 @@ export function ChatScreen({
     if (
       composer === "trivia" &&
       question.trim() &&
-      (isAuthenticated || answer.trim())
+      answer.trim()
     ) {
       const content: MessageContent = {
-          question: question.trim(),
-          category,
-          difficulty: "Easy",
-          status: "sent",
-        };
-      if (!isAuthenticated) content.answer = answer.trim();
-      await submitActivity("TRIVIA", content);
+        question: question.trim(),
+        category,
+        difficulty: "Easy",
+        status: "sent",
+      };
+      if (isAuthenticated) {
+        await submitTriviaQuestion();
+      } else {
+        content.answer = answer.trim();
+        await submitActivity("TRIVIA", content);
+      }
     } else if (composer === "goal" && goalTitle.trim()) {
       const description =
         goalDescription.trim() || "A little thing to work toward together";
@@ -698,8 +905,11 @@ export function ChatScreen({
     },
   });
 
-  const revealTrivia = (message: BondMessage) => {
-    if (isAuthenticated) return;
+  const revealTrivia = (message: BondMessage, round?: TriviaRound) => {
+    if (isAuthenticated) {
+      if (round) triviaRevealMutation.mutate(round.id);
+      return;
+    }
     if (message.content.status !== "answered") return;
     const revealed = {
       ...message,
@@ -708,6 +918,9 @@ export function ChatScreen({
     updateMessage(message.id, revealed);
     awardXp(10);
   };
+
+  const respondToTrivia = (roundId: string, response: string) =>
+    triviaResponseMutation.mutateAsync({ roundId, response });
 
   const retryChat = () => {
     setConnectionError(null);
@@ -803,6 +1016,17 @@ export function ChatScreen({
         <Text style={styles.dayText}>TODAY, A LITTLE CLOSER</Text>
         <View style={styles.dayLine} />
       </View>
+      {isAuthenticated ? (
+        <Pressable
+          onPress={() => setTriviaHistoryVisible(true)}
+          style={styles.triviaHistoryButton}
+          accessibilityRole="button"
+          accessibilityLabel="Open trivia history"
+        >
+          <Ionicons name="time-outline" size={13} color={colors.purple} />
+          <Text style={styles.triviaHistoryButtonText}>Trivia history</Text>
+        </Pressable>
+      ) : null}
       {isAuthenticated &&
       (connectionError || connectionStatus !== "SUBSCRIBED") ? (
         <View style={styles.connectionBanner}>
@@ -823,6 +1047,29 @@ export function ChatScreen({
             style={styles.retryButton}
           >
             <Text style={styles.retryButtonText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {isAuthenticated && triviaHistoryQuery.isError ? (
+        <View style={styles.connectionBanner} accessibilityRole="alert">
+          <Text style={styles.connectionError}>
+            {triviaHistoryQuery.error instanceof Error
+              ? triviaHistoryQuery.error.message
+              : "Trivia details could not load."}
+          </Text>
+          <Pressable
+            onPress={() => void triviaHistoryQuery.refetch()}
+            style={styles.retryButton}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {isAuthenticated && triviaError ? (
+        <View style={styles.connectionBanner} accessibilityRole="alert">
+          <Text style={styles.connectionError}>{triviaError}</Text>
+          <Pressable onPress={() => setTriviaError(null)} style={styles.retryButton}>
+            <Text style={styles.retryButtonText}>Dismiss</Text>
           </Pressable>
         </View>
       ) : null}
@@ -861,8 +1108,13 @@ export function ChatScreen({
                 message={message}
                 mine={mine}
                 partnerName={partnerName}
+                currentUserId={userId}
+                triviaRound={triviaRoundsByMessage.get(message.id)}
+                triviaLoading={triviaHistoryQuery.isLoading}
+                triviaUnavailable={triviaHistoryQuery.isError}
+                onRespond={respondToTrivia}
                 onReact={() => reactToMessage(message)}
-                onReveal={() => revealTrivia(message)}
+                onReveal={revealTrivia}
               />
             );
           })}
@@ -1004,22 +1256,24 @@ export function ChatScreen({
                   maxLength={500}
                   autoFocus
                 />
-                {!isAuthenticated ? (
-                  <>
-                    <Text style={styles.formLabel}>THE ANSWER</Text>
-                    <TextInput
-                      value={answer}
-                      onChangeText={setAnswer}
-                      placeholder="Add the answer for later"
-                      placeholderTextColor={colors.muted}
-                      style={styles.sheetInput}
-                    />
-                  </>
-                ) : (
-                  <Text style={styles.helperCopy}>
-                    The question is shared now. Answers stay private until the trivia flow is ready.
-                  </Text>
-                )}
+                <Text style={styles.formLabel}>THE ANSWER · PRIVATE</Text>
+                <TextInput
+                  value={answer}
+                  onChangeText={setAnswer}
+                  placeholder={
+                    isAuthenticated
+                      ? "Only revealed after your partner answers"
+                      : "Add the answer for your demo question"
+                  }
+                  placeholderTextColor={colors.muted}
+                  style={styles.sheetInput}
+                  maxLength={1000}
+                />
+                <Text style={styles.helperCopy}>
+                  {isAuthenticated
+                    ? "Your answer stays private. Your partner's response stays private until you reveal it. You both earn 10 XP when it is revealed."
+                    : "Demo trivia stays on this device and isn't shared with an account."}
+                </Text>
                 <Text style={styles.formLabel}>PICK A CATEGORY</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
                   {categories.map((item) => (
@@ -1136,7 +1390,7 @@ export function ChatScreen({
                 disabled={
                   posting ||
                   (composer === "trivia" &&
-                    (!question.trim() || (!isAuthenticated && !answer.trim()))) ||
+                    (!question.trim() || !answer.trim())) ||
                   (composer === "goal" && !goalTitle.trim()) ||
                   (composer === "appreciation" && !note.trim()) ||
                   (composer === "memory" && !memory.trim())
@@ -1166,6 +1420,142 @@ export function ChatScreen({
                   </>
                 )}
               </Pressable>
+            )}
+          </Pressable>
+        </Pressable>
+      </Modal>
+      <Modal
+        visible={triviaHistoryVisible}
+        transparent
+        animationType="slide"
+        onRequestClose={() => setTriviaHistoryVisible(false)}
+      >
+        <Pressable
+          style={styles.modalBackdrop}
+          onPress={() => setTriviaHistoryVisible(false)}
+        >
+          <Pressable
+            style={styles.historySheet}
+            onPress={(event) => event.stopPropagation()}
+          >
+            <View style={styles.sheetHandle} />
+            <View style={styles.sheetTitleRow}>
+              <View>
+                <Text style={styles.sheetEyebrow}>LITTLE THINGS TO REMEMBER</Text>
+                <Text style={styles.sheetTitle}>Trivia history</Text>
+              </View>
+              <Pressable
+                onPress={() => setTriviaHistoryVisible(false)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Close trivia history"
+              >
+                <Ionicons name="close" size={22} color={colors.body} />
+              </Pressable>
+            </View>
+            {triviaHistoryQuery.isLoading ? (
+              <View style={styles.historyEmpty}>
+                <ActivityIndicator color={colors.purple} />
+              </View>
+            ) : triviaHistoryQuery.isError ? (
+              <View style={styles.historyEmpty}>
+                <Text style={styles.historyEmptyText}>
+                  {triviaHistoryQuery.error instanceof Error
+                    ? triviaHistoryQuery.error.message
+                    : "Trivia history couldn't load."}
+                </Text>
+                <Pressable
+                  onPress={() => void triviaHistoryQuery.refetch()}
+                  style={styles.historyRetry}
+                >
+                  <Text style={styles.historyRetryText}>Try again</Text>
+                </Pressable>
+              </View>
+            ) : triviaRounds.length === 0 && legacyTriviaMessages.length === 0 ? (
+              <View style={styles.historyEmpty}>
+                <View style={styles.historyIcon}>
+                  <Ionicons name="sparkles-outline" size={20} color={colors.purple} />
+                </View>
+                <Text style={styles.historyEmptyText}>
+                  Your questions and little discoveries will live here.
+                </Text>
+              </View>
+            ) : (
+              <ScrollView
+                style={styles.historyList}
+                contentContainerStyle={styles.historyListContent}
+              >
+                {triviaRounds.map((round) => (
+                  <View key={round.id} style={styles.historyCard}>
+                    <View style={styles.historyCardTop}>
+                      <Text style={styles.historyCategory}>
+                        {round.category.toUpperCase()}
+                      </Text>
+                      <Text style={styles.historyStatus}>
+                        {round.status === "revealed"
+                          ? "REVEALED"
+                          : round.status === "answered"
+                            ? "ANSWERED"
+                            : "WAITING"}
+                      </Text>
+                    </View>
+                    <Text style={styles.historyQuestion}>{round.question}</Text>
+                    <Text style={styles.historyByline}>
+                      {round.asker_id === userId ? "You asked" : `${partnerName} asked`}
+                      {" · "}
+                      {new Date(round.created_at).toLocaleDateString()}
+                    </Text>
+                    {round.status === "revealed" ? (
+                      <View style={styles.historyAnswer}>
+                        <Text style={styles.historyAnswerLabel}>THE ANSWER</Text>
+                        <Text style={styles.historyAnswerText}>
+                          {round.expected_answer}
+                        </Text>
+                        <Text style={styles.historyAnswerLabel}>
+                          {round.asker_id === userId
+                            ? `${partnerName.toUpperCase()}'S ANSWER`
+                            : "YOUR ANSWER"}
+                        </Text>
+                        <Text style={styles.historyAnswerText}>
+                          {round.partner_response}
+                        </Text>
+                        <Text style={styles.historyXp}>
+                          +{round.xp_awarded} XP EACH
+                        </Text>
+                      </View>
+                    ) : (
+                      <Text style={styles.historyPending}>
+                        {round.status === "answered"
+                          ? round.asker_id === userId
+                            ? "Your partner answered. Reveal it from the chat."
+                            : "Your answer is private until your partner reveals it."
+                          : "Waiting for your partner's answer."}
+                      </Text>
+                    )}
+                  </View>
+                ))}
+                {legacyTriviaMessages.map((message) => (
+                  <View key={message.id} style={styles.historyCard}>
+                    <View style={styles.historyCardTop}>
+                      <Text style={styles.historyCategory}>
+                        {String(message.content.category ?? "Trivia").toUpperCase()}
+                      </Text>
+                      <Text style={styles.historyStatus}>QUESTION ONLY</Text>
+                    </View>
+                    <Text style={styles.historyQuestion}>
+                      {String(message.content.question ?? "")}
+                    </Text>
+                    <Text style={styles.historyByline}>
+                      {message.sender_id === userId ? "You asked" : `${partnerName} asked`}
+                      {" · "}
+                      {new Date(message.created_at).toLocaleDateString()}
+                    </Text>
+                    <Text style={styles.historyPending}>
+                      This question was shared before private answers were available.
+                    </Text>
+                  </View>
+                ))}
+              </ScrollView>
             )}
           </Pressable>
         </Pressable>
@@ -1266,6 +1656,20 @@ const styles = StyleSheet.create({
     fontFamily: font.bold,
     fontSize: 8,
     letterSpacing: 1,
+  },
+  triviaHistoryButton: {
+    alignSelf: "flex-end",
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 4,
+    marginHorizontal: 21,
+    marginBottom: 5,
+    paddingVertical: 3,
+  },
+  triviaHistoryButtonText: {
+    color: colors.purple,
+    fontFamily: font.bold,
+    fontSize: 9,
   },
   connectionBanner: {
     flexDirection: "row",
@@ -1423,6 +1827,7 @@ const styles = StyleSheet.create({
     letterSpacing: 1,
   },
   answerText: { color: colors.ink, fontFamily: font.semiBold, fontSize: 12, marginTop: 4 },
+  responseLabel: { marginTop: 12 },
   xpLabel: {
     color: colors.purple,
     fontFamily: font.bold,
@@ -1450,6 +1855,29 @@ const styles = StyleSheet.create({
   revealButtonText: { color: colors.white, fontFamily: font.bold, fontSize: 11 },
   waitingAnswer: { flexDirection: "row", gap: 7, alignItems: "center", marginTop: 12 },
   waitingText: { color: colors.muted, fontFamily: font.medium, fontSize: 10 },
+  triviaResponse: { marginTop: 11, gap: 7 },
+  triviaResponseInput: {
+    minHeight: 40,
+    borderWidth: 1,
+    borderColor: colors.line,
+    backgroundColor: colors.white,
+    borderRadius: 11,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    color: colors.ink,
+    fontFamily: font.medium,
+    fontSize: 11,
+  },
+  triviaSubmitButton: {
+    minHeight: 34,
+    borderRadius: 10,
+    backgroundColor: colors.purple,
+    alignItems: "center",
+    justifyContent: "center",
+    paddingHorizontal: 12,
+  },
+  triviaSubmitDisabled: { opacity: 0.55 },
+  triviaSubmitText: { color: colors.white, fontFamily: font.bold, fontSize: 10 },
   goalMessageCard: { borderColor: "#DFEEE4" },
   activityDescription: {
     color: colors.body,
@@ -1601,6 +2029,118 @@ const styles = StyleSheet.create({
     paddingHorizontal: 21,
     paddingBottom: 27,
     paddingTop: 10,
+  },
+  historySheet: {
+    height: "82%",
+    backgroundColor: colors.white,
+    borderTopLeftRadius: 27,
+    borderTopRightRadius: 27,
+    paddingHorizontal: 21,
+    paddingBottom: 20,
+    paddingTop: 10,
+  },
+  historyList: { flex: 1 },
+  historyListContent: { gap: 10, paddingBottom: 12 },
+  historyEmpty: {
+    flex: 1,
+    minHeight: 150,
+    alignItems: "center",
+    justifyContent: "center",
+    gap: 12,
+    paddingHorizontal: 20,
+  },
+  historyEmptyText: {
+    color: colors.body,
+    fontFamily: font.medium,
+    fontSize: 12,
+    lineHeight: 18,
+    textAlign: "center",
+  },
+  historyIcon: {
+    width: 44,
+    height: 44,
+    borderRadius: 16,
+    backgroundColor: colors.lilac,
+    alignItems: "center",
+    justifyContent: "center",
+  },
+  historyRetry: {
+    paddingHorizontal: 14,
+    paddingVertical: 9,
+    borderRadius: 10,
+    backgroundColor: colors.blush,
+  },
+  historyRetryText: { color: colors.pinkDark, fontFamily: font.bold, fontSize: 10 },
+  historyCard: {
+    backgroundColor: "#FAF8FD",
+    borderWidth: 1,
+    borderColor: "#ECE6FA",
+    borderRadius: 16,
+    padding: 13,
+  },
+  historyCardTop: {
+    flexDirection: "row",
+    justifyContent: "space-between",
+    alignItems: "center",
+  },
+  historyCategory: {
+    color: colors.purple,
+    fontFamily: font.bold,
+    fontSize: 8,
+    letterSpacing: 0.8,
+  },
+  historyStatus: {
+    color: colors.muted,
+    fontFamily: font.bold,
+    fontSize: 7,
+    letterSpacing: 0.6,
+  },
+  historyQuestion: {
+    color: colors.ink,
+    fontFamily: font.bold,
+    fontSize: 13,
+    lineHeight: 18,
+    marginTop: 8,
+  },
+  historyByline: {
+    color: colors.muted,
+    fontFamily: font.medium,
+    fontSize: 9,
+    marginTop: 5,
+  },
+  historyAnswer: {
+    backgroundColor: colors.white,
+    borderRadius: 12,
+    padding: 10,
+    marginTop: 10,
+  },
+  historyAnswerLabel: {
+    color: colors.purple,
+    fontFamily: font.bold,
+    fontSize: 7,
+    letterSpacing: 0.8,
+    marginTop: 7,
+  },
+  historyAnswerText: {
+    color: colors.ink,
+    fontFamily: font.semiBold,
+    fontSize: 11,
+    lineHeight: 16,
+    marginTop: 3,
+  },
+  historyXp: {
+    color: colors.purple,
+    fontFamily: font.bold,
+    fontSize: 8,
+    letterSpacing: 0.5,
+    marginTop: 9,
+  },
+  historyPending: {
+    color: colors.body,
+    fontFamily: font.medium,
+    fontSize: 10,
+    lineHeight: 15,
+    marginTop: 9,
   },
   sheetHandle: {
     width: 38,
