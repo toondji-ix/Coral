@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { useMemo, useRef, useState } from "react";
+import { Session } from "@supabase/supabase-js";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ActivityIndicator,
   KeyboardAvoidingView,
@@ -14,12 +15,42 @@ import {
   View,
 } from "react-native";
 import { mockApi, mockIds } from "../services/mockApi";
+import {
+  ChatSubscription,
+  loadChatMessages,
+  markChatMessagesRead,
+  setChatReaction,
+  sendChatMessage,
+  subscribeToChat,
+} from "../services/chat";
+import { loadProfile } from "../services/profiles";
 import { useBondStore } from "../store/useBondStore";
 import { colors, font } from "../theme";
-import { BondMessage, MessageContent, MessageType } from "../types";
+import {
+  BondMessage,
+  CoupleSummary,
+  MessageContent,
+  MessageType,
+} from "../types";
 import { NotificationsSheet } from "../components/NotificationsSheet";
 
-type ComposerKind = "trivia" | "goal" | "appreciation" | "checkin";
+type ComposerKind =
+  | "trivia"
+  | "goal"
+  | "appreciation"
+  | "memory"
+  | "checkin";
+
+interface ChatScreenProps {
+  session?: Session;
+  coupleInfo?: CoupleSummary;
+  onSignOut?: () => void;
+  signOutError?: string | null;
+}
+
+function createClientNonce() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+}
 
 const categories = [
   "Favorites",
@@ -32,6 +63,29 @@ const categories = [
 
 function messageText(message: BondMessage) {
   return String(message.content.text ?? "");
+}
+
+function ActivityMeta({
+  message,
+  mine,
+}: {
+  message: BondMessage;
+  mine: boolean;
+}) {
+  return (
+    <View style={[styles.messageMeta, mine && styles.metaMine]}>
+      {message.reaction ? <Text style={styles.reactionPill}>❤️</Text> : null}
+      <Text style={styles.messageTime}>
+        {new Date(message.created_at).toLocaleTimeString([], {
+          hour: "numeric",
+          minute: "2-digit",
+        })}
+      </Text>
+      {mine && message.read ? (
+        <Ionicons name="checkmark-done" size={13} color={colors.purple} />
+      ) : null}
+    </View>
+  );
 }
 
 function MessageCard({
@@ -61,7 +115,11 @@ function MessageCard({
     const answered = message.content.status === "answered";
     const revealed = message.content.status === "revealed";
     return (
-      <View style={[styles.activityCard, mine ? styles.myActivity : styles.theirActivity]}>
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to trivia with a heart"
+        style={[styles.activityCard, mine ? styles.myActivity : styles.theirActivity]}
+      >
         <View style={styles.activityTop}>
           <View style={styles.activityIcon}>
             <Ionicons name="sparkles" size={16} color={colors.purple} />
@@ -98,18 +156,18 @@ function MessageCard({
             <Text style={styles.waitingText}>Waiting for {partnerName}…</Text>
           </View>
         )}
-        {message.reaction && (
-          <View style={styles.activityReaction}>
-            <Text style={{ fontSize: 12 }}>❤️</Text>
-          </View>
-        )}
-      </View>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
     );
   }
 
   if (message.message_type === "GOAL") {
     return (
-      <View style={[styles.activityCard, styles.goalMessageCard, mine ? styles.myActivity : styles.theirActivity]}>
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to goal with a heart"
+        style={[styles.activityCard, styles.goalMessageCard, mine ? styles.myActivity : styles.theirActivity]}
+      >
         <View style={styles.activityTop}>
           <View style={[styles.activityIcon, { backgroundColor: "#EFFAF3" }]}>
             <Ionicons name="flag" size={15} color={colors.success} />
@@ -127,13 +185,18 @@ function MessageCard({
           />
         </View>
         <Text style={styles.goalProgressCopy}>{Number(message.content.progress ?? 0)}% of the way there · together</Text>
-      </View>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
     );
   }
 
   if (message.message_type === "APPRECIATION") {
     return (
-      <View style={[styles.appreciationCard, mine ? styles.myAppreciation : styles.theirAppreciation]}>
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to appreciation with a heart"
+        style={[styles.appreciationCard, mine ? styles.myAppreciation : styles.theirAppreciation]}
+      >
         <Text style={styles.appreciationEyebrow}>A NOTE FOR YOU</Text>
         <Text style={styles.appreciationTitle}>
           {String(message.content.title ?? "Little thing, big feeling")}
@@ -142,8 +205,82 @@ function MessageCard({
           {String(message.content.text ?? "I appreciate you, always.")}
         </Text>
         <Text style={styles.appreciationEmoji}>{String(message.content.emoji ?? "💌")}</Text>
-        {message.reaction && <Text style={styles.appreciationHeart}>❤️</Text>}
-      </View>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
+    );
+  }
+
+  if (message.message_type === "MEMORY") {
+    return (
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to memory with a heart"
+        style={[styles.activityCard, mine ? styles.myActivity : styles.theirActivity]}
+      >
+        <View style={styles.activityTop}>
+          <View style={styles.activityIcon}>
+            <Ionicons name="image-outline" size={16} color={colors.purple} />
+          </View>
+          <Text style={styles.activityType}>A MEMORY TO KEEP</Text>
+        </View>
+        <Text style={styles.activityQuestion}>
+          {String(message.content.title ?? "A little moment")}
+        </Text>
+        <Text style={styles.activityDescription}>
+          {String(message.content.text ?? "")}
+        </Text>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
+    );
+  }
+
+  if (message.message_type === "CHECKIN") {
+    return (
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to check-in with a heart"
+        style={[styles.activityCard, mine ? styles.myActivity : styles.theirActivity]}
+      >
+        <View style={styles.activityTop}>
+          <View style={styles.activityIcon}>
+            <Ionicons name="heart" size={15} color={colors.pink} />
+          </View>
+          <Text style={[styles.activityType, { color: colors.pink }]}>
+            WEEKLY CHECK-IN
+          </Text>
+        </View>
+        <Text style={styles.activityQuestion}>
+          {String(message.content.title ?? "A few honest minutes, together")}
+        </Text>
+        <Text style={styles.activityDescription}>
+          {String(
+            message.content.text ??
+              "How connected did you feel with each other this week?",
+          )}
+        </Text>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
+    );
+  }
+
+  if (message.message_type === "STREAK") {
+    return (
+      <Pressable
+        onLongPress={onReact}
+        accessibilityLabel="React to streak with a heart"
+        style={[styles.activityCard, mine ? styles.myActivity : styles.theirActivity]}
+      >
+        <View style={styles.activityTop}>
+          <View style={[styles.activityIcon, { backgroundColor: "#FFF1E6" }]}>
+            <Ionicons name="flame" size={16} color="#E77939" />
+          </View>
+          <Text style={styles.activityType}>A LITTLE STREAK</Text>
+        </View>
+        <Text style={styles.activityQuestion}>
+          {String(message.content.text ?? "Another day of showing up for us.")}
+        </Text>
+        <ActivityMeta message={message} mine={mine} />
+      </Pressable>
     );
   }
 
@@ -157,7 +294,6 @@ function MessageCard({
       )}
       <View style={[styles.bubbleWrap, mine && styles.bubbleWrapMine]}>
         <Pressable
-          onLongPress={onReact}
           onPress={onReact}
           accessibilityLabel="React with a heart"
           style={[styles.bubble, mine ? styles.myBubble : styles.theirBubble]}
@@ -181,7 +317,12 @@ function MessageCard({
   );
 }
 
-export function ChatScreen() {
+export function ChatScreen({
+  session,
+  coupleInfo,
+  onSignOut,
+  signOutError,
+}: ChatScreenProps) {
   const [text, setText] = useState("");
   const [composer, setComposer] = useState<ComposerKind | null>(null);
   const [notificationsVisible, setNotificationsVisible] = useState(false);
@@ -191,134 +332,374 @@ export function ChatScreen() {
   const [goalTitle, setGoalTitle] = useState("");
   const [goalDescription, setGoalDescription] = useState("");
   const [note, setNote] = useState("");
+  const [memory, setMemory] = useState("");
   const [posting, setPosting] = useState(false);
+  const [activityError, setActivityError] = useState<string | null>(null);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [readReceiptError, setReadReceiptError] = useState<string | null>(null);
+  const [readRetryIds, setReadRetryIds] = useState<string[]>([]);
+  const [connectionStatus, setConnectionStatus] = useState("connecting");
+  const [connectionError, setConnectionError] = useState<string | null>(null);
+  const [partnerTyping, setPartnerTyping] = useState(false);
+  const [realtimeGeneration, setRealtimeGeneration] = useState(0);
   const scrollRef = useRef<ScrollView>(null);
-  const profile = useBondStore((state) => state.profile);
-  const partnerProfile = useBondStore((state) => state.partnerProfile);
-  const couple = useBondStore((state) => state.couple);
+  const typingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const partnerTypingTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const typingSent = useRef(false);
+  const chatSubscription = useRef<ChatSubscription | null>(null);
+  const attemptedReadIds = useRef(new Set<string>());
+  const pendingSend = useRef<{ body: string; nonce: string } | null>(null);
+  const activityNonce = useRef<{ signature: string; nonce: string } | null>(null);
+  const queryClient = useQueryClient();
+  const localProfile = useBondStore((state) => state.profile);
+  const localPartnerProfile = useBondStore((state) => state.partnerProfile);
+  const localCouple = useBondStore((state) => state.couple);
   const localMessages = useBondStore((state) => state.messages);
   const addMessage = useBondStore((state) => state.addMessage);
   const updateMessage = useBondStore((state) => state.updateMessage);
   const toggleReaction = useBondStore((state) => state.toggleReaction);
   const addGoal = useBondStore((state) => state.addGoal);
-  const updateGoal = useBondStore((state) => state.updateGoal);
   const awardXp = useBondStore((state) => state.awardXp);
   const recordActivity = useBondStore((state) => state.recordActivity);
-  const partnerName = partnerProfile?.name ?? "your person";
+  const isAuthenticated = Boolean(session && coupleInfo);
+  const userId = session?.user.id ?? localProfile?.id ?? mockIds.user;
+  const coupleId = coupleInfo?.couple_id ?? localCouple?.id ?? mockIds.couple;
+  const partnerId =
+    coupleInfo?.partner_id ?? localPartnerProfile?.id ?? mockIds.partner;
+  const partnerName =
+    coupleInfo?.partner_name ?? localPartnerProfile?.name ?? "your person";
+  const profileQuery = useQuery({
+    queryKey: ["profile", session?.user.id],
+    queryFn: async () => {
+      if (!session) throw new Error("A signed-in session is required.");
+      return loadProfile(session.user.id);
+    },
+    enabled: Boolean(session),
+  });
+  const profile = isAuthenticated ? profileQuery.data ?? null : localProfile;
+
+  useEffect(() => {
+    setActivityError(null);
+  }, [composer]);
 
   const messagesQuery = useQuery({
-    queryKey: ["messages", couple?.id, partnerProfile?.id],
+    queryKey: ["messages", coupleId, userId],
     queryFn: () =>
-      mockApi.listMessages(
-        couple?.id ?? mockIds.couple,
-        partnerProfile?.id ?? mockIds.partner,
-      ),
+      isAuthenticated
+        ? loadChatMessages(coupleId, userId)
+        : mockApi.listMessages(coupleId, partnerId),
+    enabled: Boolean(coupleId && userId),
   });
   const messages = useMemo(() => {
+    if (isAuthenticated) return messagesQuery.data ?? [];
     const merged = new Map<string, BondMessage>();
     (messagesQuery.data ?? []).forEach((item) => merged.set(item.id, item));
     localMessages.forEach((item) => merged.set(item.id, item));
     return [...merged.values()].sort(
       (a, b) => new Date(a.created_at).getTime() - new Date(b.created_at).getTime(),
     );
-  }, [localMessages, messagesQuery.data]);
+  }, [isAuthenticated, localMessages, messagesQuery.data]);
 
-  const sendMutation = useMutation({
-    mutationFn: (body: string) =>
-      mockApi.createMessage(
-        couple?.id ?? mockIds.couple,
-        profile?.id ?? mockIds.user,
-        "TEXT",
-        { text: body },
-      ),
-    onSuccess: (message) => {
-      addMessage(message);
-      recordActivity();
-      setText("");
-      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+  const readMutation = useMutation({
+    mutationFn: (messageIds: string[]) =>
+      markChatMessagesRead(coupleId, messageIds),
+    onSuccess: () => {
+      setReadReceiptError(null);
+      setReadRetryIds([]);
+    },
+    onError: (error, messageIds) => {
+      setReadReceiptError(
+        error instanceof Error
+          ? error.message
+          : "Read receipts could not be updated.",
+      );
+      setReadRetryIds(messageIds);
     },
   });
 
-  const postMessage = async (type: MessageType, content: MessageContent) => {
-    const message = await mockApi.createMessage(
-      couple?.id ?? mockIds.couple,
-      profile?.id ?? mockIds.user,
-      type,
-      content,
+  useEffect(() => {
+    if (!isAuthenticated || messagesQuery.isLoading || messagesQuery.isError) {
+      return;
+    }
+    const unreadIds = (messagesQuery.data ?? [])
+      .filter(
+        (message) =>
+          message.sender_id !== userId && !attemptedReadIds.current.has(message.id),
+      )
+      .map((message) => message.id);
+    if (unreadIds.length === 0) return;
+    unreadIds.forEach((id) => attemptedReadIds.current.add(id));
+    readMutation.mutate(unreadIds);
+  }, [
+    isAuthenticated,
+    messagesQuery.data,
+    messagesQuery.isError,
+    messagesQuery.isLoading,
+    readMutation,
+    userId,
+  ]);
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    let active = true;
+    setConnectionStatus("connecting");
+    setConnectionError(null);
+    const subscription = subscribeToChat(
+      coupleId,
+      () => {
+        void queryClient.invalidateQueries({
+          queryKey: ["messages", coupleId, userId],
+        });
+      },
+      (update) => {
+        if (update.userId !== partnerId) return;
+        setPartnerTyping(update.isTyping);
+        if (partnerTypingTimer.current) clearTimeout(partnerTypingTimer.current);
+        if (update.isTyping) {
+          partnerTypingTimer.current = setTimeout(
+            () => setPartnerTyping(false),
+            3000,
+          );
+        }
+      },
+      (status) => {
+        if (!active) return;
+        setConnectionStatus(status);
+        if (status === "SUBSCRIBED") {
+          setConnectionError(null);
+          void queryClient.invalidateQueries({
+            queryKey: ["messages", coupleId, userId],
+          });
+        } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+          setConnectionError("Live chat is reconnecting.");
+        }
+      },
     );
-    addMessage(message);
-    recordActivity();
+    chatSubscription.current = subscription;
+
+    return () => {
+      active = false;
+      if (typingTimer.current) clearTimeout(typingTimer.current);
+      if (partnerTypingTimer.current) clearTimeout(partnerTypingTimer.current);
+      setPartnerTyping(false);
+      typingSent.current = false;
+      chatSubscription.current = null;
+      void subscription.close();
+    };
+  }, [coupleId, isAuthenticated, partnerId, queryClient, realtimeGeneration, userId]);
+
+  const sendTypingStatus = useCallback(async (isTyping: boolean) => {
+    if (!session || !chatSubscription.current) return;
+    try {
+      await chatSubscription.current.sendTyping(session.user.id, isTyping);
+    } catch (error) {
+      setConnectionError(
+        error instanceof Error ? error.message : "Typing status could not be sent.",
+      );
+    }
+  }, [session]);
+
+  const handleTextChange = (value: string) => {
+    setText(value);
+    if (!isAuthenticated) return;
+    if (typingTimer.current) clearTimeout(typingTimer.current);
+    if (value.trim()) {
+      if (!typingSent.current) {
+        typingSent.current = true;
+        void sendTypingStatus(true);
+      }
+      typingTimer.current = setTimeout(() => {
+        typingSent.current = false;
+        void sendTypingStatus(false);
+      }, 1800);
+    } else if (typingSent.current) {
+      typingSent.current = false;
+      void sendTypingStatus(false);
+    }
+  };
+
+  const sendMutation = useMutation({
+    mutationFn: ({ body, nonce }: { body: string; nonce: string }) =>
+      isAuthenticated
+        ? sendChatMessage(coupleId, userId, "TEXT", { text: body }, nonce)
+        : mockApi.createMessage(coupleId, userId, "TEXT", { text: body }),
+    onSuccess: (message, variables) => {
+      if (isAuthenticated) {
+        void queryClient.invalidateQueries({
+          queryKey: ["messages", coupleId, userId],
+        });
+        typingSent.current = false;
+        void sendTypingStatus(false);
+      } else {
+        addMessage(message);
+        recordActivity();
+      }
+      if (pendingSend.current?.body === variables.body) {
+        pendingSend.current = null;
+      }
+      setSendError(null);
+      setText((current) => (current === variables.body ? "" : current));
+      requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
+    },
+    onError: (error) => {
+      setSendError(
+        error instanceof Error ? error.message : "Your message could not be sent.",
+      );
+    },
+  });
+
+  const getSendVariables = (body: string) => {
+    if (pendingSend.current?.body === body) return pendingSend.current;
+    const variables = { body, nonce: createClientNonce() };
+    pendingSend.current = variables;
+    return variables;
+  };
+
+  const postMessage = async (
+    type: MessageType,
+    content: MessageContent,
+    nonce: string,
+  ) => {
+    const message = isAuthenticated
+      ? await sendChatMessage(coupleId, userId, type, content, nonce)
+      : await mockApi.createMessage(coupleId, userId, type, content);
+    if (isAuthenticated) {
+      await queryClient.invalidateQueries({
+        queryKey: ["messages", coupleId, userId],
+      });
+    } else {
+      addMessage(message);
+      recordActivity();
+    }
     requestAnimationFrame(() => scrollRef.current?.scrollToEnd({ animated: true }));
     return message;
   };
 
+  const getActivityNonce = (type: MessageType, content: MessageContent) => {
+    const signature = `${type}:${JSON.stringify(content)}`;
+    if (activityNonce.current?.signature === signature) {
+      return activityNonce.current.nonce;
+    }
+    const nonce = createClientNonce();
+    activityNonce.current = { signature, nonce };
+    return nonce;
+  };
+
   const createActivity = async () => {
-    if (composer === "trivia" && question.trim() && answer.trim()) {
-      setPosting(true);
-      try {
-        const challenge = await postMessage("TRIVIA", {
+    if (posting) return;
+    if (
+      composer === "trivia" &&
+      question.trim() &&
+      (isAuthenticated || answer.trim())
+    ) {
+      const content: MessageContent = {
           question: question.trim(),
-          answer: answer.trim(),
           category,
           difficulty: "Easy",
           status: "sent",
-        });
-        setComposer(null);
-        setQuestion("");
-        setAnswer("");
-        setTimeout(() => {
-          const answered: BondMessage = {
-            ...challenge,
-            content: {
-              ...challenge.content,
-              status: "answered",
-              partner_answer: String(challenge.content.answer),
-            },
-          };
-          updateMessage(challenge.id, answered);
-        }, 1300);
-      } finally {
-        setPosting(false);
-      }
+        };
+      if (!isAuthenticated) content.answer = answer.trim();
+      await submitActivity("TRIVIA", content);
     } else if (composer === "goal" && goalTitle.trim()) {
-      setPosting(true);
-      try {
+      const description =
+        goalDescription.trim() || "A little thing to work toward together";
+      if (!isAuthenticated) {
         const goal = await mockApi.createGoal(
-          couple?.id ?? mockIds.couple,
+          coupleId,
           goalTitle.trim(),
-          goalDescription.trim() || "A little thing to work toward together",
+          description,
           "2026-12-31",
         );
         addGoal(goal);
         awardXp(15);
-        await postMessage("GOAL", {
-          title: goal.title,
-          description: goal.description,
-          progress: goal.progress,
-        });
-        setComposer(null);
-        setGoalTitle("");
-        setGoalDescription("");
-      } finally {
-        setPosting(false);
       }
+      await submitActivity("GOAL", {
+        title: goalTitle.trim(),
+        description,
+        progress: 0,
+      });
     } else if (composer === "appreciation" && note.trim()) {
-      setPosting(true);
-      try {
-        await postMessage("APPRECIATION", {
-          title: "Little thing, big feeling",
-          text: note.trim(),
-          emoji: "💌",
-        });
-        setComposer(null);
-        setNote("");
-      } finally {
-        setPosting(false);
-      }
+      await submitActivity("APPRECIATION", {
+        title: "Little thing, big feeling",
+        text: note.trim(),
+        emoji: "💌",
+      });
+    } else if (composer === "memory" && memory.trim()) {
+      await submitActivity("MEMORY", {
+        title: "A little moment",
+        text: memory.trim(),
+      });
+    } else if (composer === "checkin" && isAuthenticated) {
+      await submitActivity("CHECKIN", {
+        title: "A few honest minutes, together",
+        text: "How connected did you feel with each other this week?",
+        status: "invited",
+      });
     }
   };
 
+  const submitActivity = async (
+    type: MessageType,
+    content: MessageContent,
+  ) => {
+    setPosting(true);
+    setActivityError(null);
+    try {
+      await postMessage(type, content, getActivityNonce(type, content));
+      activityNonce.current = null;
+      setComposer(null);
+      if (type === "TRIVIA") {
+        setQuestion("");
+        setAnswer("");
+      } else if (type === "GOAL") {
+        setGoalTitle("");
+        setGoalDescription("");
+      } else if (type === "APPRECIATION") {
+        setNote("");
+      } else if (type === "MEMORY") {
+        setMemory("");
+      }
+    } catch (error) {
+      setActivityError(
+        error instanceof Error ? error.message : "This activity could not be shared.",
+      );
+    } finally {
+      setPosting(false);
+    }
+  };
+
+  const reactToMessage = (message: BondMessage) => {
+    if (!isAuthenticated) {
+      toggleReaction(message.id);
+      return;
+    }
+    void toggleReactionMutation.mutate({
+      messageId: message.id,
+      reaction: message.my_reaction === "heart" ? null : "heart",
+    });
+  };
+
+  const toggleReactionMutation = useMutation({
+    mutationFn: ({
+      messageId,
+      reaction,
+    }: {
+      messageId: string;
+      reaction: "heart" | null;
+    }) => setChatReaction(messageId, reaction),
+    onSuccess: () =>
+      queryClient.invalidateQueries({
+        queryKey: ["messages", coupleId, userId],
+      }),
+    onError: (error) => {
+      setConnectionError(
+        error instanceof Error ? error.message : "The reaction could not be saved.",
+      );
+    },
+  });
+
   const revealTrivia = (message: BondMessage) => {
+    if (isAuthenticated) return;
     if (message.content.status !== "answered") return;
     const revealed = {
       ...message,
@@ -328,6 +709,22 @@ export function ChatScreen() {
     awardXp(10);
   };
 
+  const retryChat = () => {
+    setConnectionError(null);
+    setRealtimeGeneration((generation) => generation + 1);
+    void Promise.all([
+      messagesQuery.refetch(),
+      isAuthenticated ? profileQuery.refetch() : Promise.resolve(),
+    ]);
+  };
+
+  const connectionCopy =
+    connectionStatus === "SUBSCRIBED"
+      ? partnerTyping
+        ? `${partnerName} is typing…`
+        : "Your little corner of the world"
+      : "Reconnecting to your chat…";
+
   const composerLabel =
     composer === "trivia"
       ? "Ask a little question"
@@ -335,7 +732,9 @@ export function ChatScreen() {
         ? "Make a goal together"
         : composer === "appreciation"
           ? "Send a little love"
-          : "Weekly check-in";
+          : composer === "memory"
+            ? "Keep a little memory"
+            : "Weekly check-in";
 
   return (
     <KeyboardAvoidingView
@@ -348,7 +747,7 @@ export function ChatScreen() {
           <View style={styles.avatarPair}>
             <View style={styles.avatarAlex}>
               <Text style={styles.avatarText}>
-                {profile?.name.charAt(0).toUpperCase() ?? "Y"}
+                  {profile?.name?.charAt(0).toUpperCase() || "Y"}
               </Text>
             </View>
             <View style={styles.avatarMaya}>
@@ -356,39 +755,93 @@ export function ChatScreen() {
                 {partnerName.charAt(0).toUpperCase()}
               </Text>
             </View>
-            <View style={styles.onlineDot} />
+            {isAuthenticated && connectionStatus === "SUBSCRIBED" ? (
+              <View style={styles.onlineDot} />
+            ) : null}
           </View>
           <View>
             <Text style={styles.chatTitle}>
               {profile?.name ?? "You"} <Text style={styles.titleAmp}>&</Text> {partnerName}
             </Text>
             <View style={styles.statusRow}>
-              <View style={styles.statusDot} />
-              <Text style={styles.statusCopy}>Your little corner of the world</Text>
+              <View
+                style={[
+                  styles.statusDot,
+                  isAuthenticated &&
+                    connectionStatus !== "SUBSCRIBED" &&
+                    styles.statusDotOffline,
+                ]}
+              />
+              <Text style={styles.statusCopy}>
+                {isAuthenticated ? connectionCopy : "Your little corner of the world"}
+              </Text>
             </View>
           </View>
         </View>
         <Pressable
           style={styles.headerButton}
-          onPress={() => setNotificationsVisible(true)}
-          accessibilityLabel="Open notifications"
+          onPress={() =>
+            isAuthenticated ? onSignOut?.() : setNotificationsVisible(true)
+          }
+          accessibilityLabel={isAuthenticated ? "Sign out" : "Open notifications"}
         >
-          <Ionicons name="notifications-outline" size={21} color={colors.ink} />
-          <View style={styles.notificationDot} />
+          <Ionicons
+            name={isAuthenticated ? "log-out-outline" : "notifications-outline"}
+            size={21}
+            color={colors.ink}
+          />
+          {!isAuthenticated ? <View style={styles.notificationDot} /> : null}
         </Pressable>
       </View>
+      {signOutError ? (
+        <Text style={styles.connectionError} accessibilityRole="alert">
+          {signOutError}
+        </Text>
+      ) : null}
       <View style={styles.dayMarker}>
         <View style={styles.dayLine} />
         <Text style={styles.dayText}>TODAY, A LITTLE CLOSER</Text>
         <View style={styles.dayLine} />
       </View>
-      {messagesQuery.isLoading ? (
+      {isAuthenticated &&
+      (connectionError || connectionStatus !== "SUBSCRIBED") ? (
+        <View style={styles.connectionBanner}>
+          <Text style={styles.connectionError}>
+            {connectionError ?? "Live chat is reconnecting. New messages may be delayed."}
+          </Text>
+          <Pressable onPress={retryChat} style={styles.retryButton}>
+            <Text style={styles.retryButtonText}>Reconnect</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {isAuthenticated && readReceiptError ? (
+        <View style={styles.connectionBanner}>
+          <Text style={styles.connectionError}>{readReceiptError}</Text>
+          <Pressable
+            onPress={() => readMutation.mutate(readRetryIds)}
+            disabled={readMutation.isPending || readRetryIds.length === 0}
+            style={styles.retryButton}
+          >
+            <Text style={styles.retryButtonText}>Retry</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {messagesQuery.isLoading || (isAuthenticated && profileQuery.isLoading) ? (
         <View style={styles.loading}>
           <ActivityIndicator color={colors.pink} />
         </View>
-      ) : messagesQuery.isError ? (
+      ) : messagesQuery.isError || (isAuthenticated && profileQuery.isError) ? (
         <View style={styles.loading}>
-          <Text style={styles.emptyCopy}>Your chat couldn't load. Try again in a moment.</Text>
+          <Text style={styles.emptyCopy}>
+            {profileQuery.error instanceof Error
+              ? profileQuery.error.message
+              : messagesQuery.error instanceof Error
+                ? messagesQuery.error.message
+                : "Your chat couldn't load. Try again in a moment."}
+          </Text>
+          <Pressable onPress={retryChat} style={styles.retryButton}>
+            <Text style={styles.retryButtonText}>Try again</Text>
+          </Pressable>
         </View>
       ) : (
         <ScrollView
@@ -408,21 +861,39 @@ export function ChatScreen() {
                 message={message}
                 mine={mine}
                 partnerName={partnerName}
-                onReact={() => toggleReaction(message.id)}
+                onReact={() => reactToMessage(message)}
                 onReveal={() => revealTrivia(message)}
               />
             );
           })}
-          <View style={styles.typingRow}>
-            <View style={styles.typingDots}>
-              <View style={styles.typingDot} />
-              <View style={styles.typingDot} />
-              <View style={styles.typingDot} />
+          {(!isAuthenticated || partnerTyping) ? (
+            <View style={styles.typingRow}>
+              <View style={styles.typingDots}>
+                <View style={styles.typingDot} />
+                <View style={styles.typingDot} />
+                <View style={styles.typingDot} />
+              </View>
+              <Text style={styles.typingText}>
+                {isAuthenticated ? `${partnerName} is typing…` : `${partnerName} is around`}
+              </Text>
             </View>
-            <Text style={styles.typingText}>{partnerName} is around</Text>
-          </View>
+          ) : null}
         </ScrollView>
       )}
+      {sendError ? (
+        <View style={styles.sendErrorRow} accessibilityRole="alert">
+          <Text style={styles.connectionError}>{sendError}</Text>
+          {sendMutation.variables ? (
+            <Pressable
+              onPress={() => sendMutation.mutate(sendMutation.variables)}
+              disabled={sendMutation.isPending}
+              style={styles.retryButton}
+            >
+              <Text style={styles.retryButtonText}>Retry send</Text>
+            </Pressable>
+          ) : null}
+        </View>
+      ) : null}
       <View style={styles.composerDock}>
         <Pressable
           style={styles.addButton}
@@ -434,12 +905,17 @@ export function ChatScreen() {
         <View style={styles.inputWrap}>
           <TextInput
             value={text}
-            onChangeText={setText}
+            onChangeText={handleTextChange}
             placeholder="Say something lovely…"
             placeholderTextColor={colors.muted}
             style={styles.chatInput}
+            maxLength={2000}
+            editable={!sendMutation.isPending}
             onSubmitEditing={() => {
-              if (text.trim()) sendMutation.mutate(text.trim());
+              if (text.trim()) {
+                setSendError(null);
+                sendMutation.mutate(getSendVariables(text.trim()));
+              }
             }}
             returnKeyType="send"
             accessibilityLabel="Write a message"
@@ -454,7 +930,11 @@ export function ChatScreen() {
         </View>
         <Pressable
           style={[styles.sendButton, (!text.trim() || sendMutation.isPending) && styles.sendDisabled]}
-          onPress={() => text.trim() && sendMutation.mutate(text.trim())}
+          onPress={() => {
+            if (!text.trim()) return;
+            setSendError(null);
+            sendMutation.mutate(getSendVariables(text.trim()));
+          }}
           disabled={!text.trim() || sendMutation.isPending}
           accessibilityLabel="Send message"
         >
@@ -465,7 +945,12 @@ export function ChatScreen() {
           )}
         </Pressable>
       </View>
-      <View style={styles.activityShortcuts}>
+      <ScrollView
+        horizontal
+        showsHorizontalScrollIndicator={false}
+        style={styles.activityShortcuts}
+        contentContainerStyle={styles.shortcutContainer}
+      >
         <Pressable onPress={() => setComposer("trivia")} style={styles.shortcut}>
           <Ionicons name="sparkles-outline" size={14} color={colors.purple} />
           <Text style={styles.shortcutText}>Trivia</Text>
@@ -478,7 +963,11 @@ export function ChatScreen() {
           <Ionicons name="calendar-outline" size={14} color={colors.pink} />
           <Text style={styles.shortcutText}>Check-in</Text>
         </Pressable>
-      </View>
+        <Pressable onPress={() => setComposer("memory")} style={styles.shortcut}>
+          <Ionicons name="image-outline" size={14} color={colors.purple} />
+          <Text style={styles.shortcutText}>Memory</Text>
+        </Pressable>
+      </ScrollView>
 
       <Modal
         visible={composer !== null}
@@ -494,7 +983,12 @@ export function ChatScreen() {
                 <Text style={styles.sheetEyebrow}>MAKE A MOMENT</Text>
                 <Text style={styles.sheetTitle}>{composerLabel}</Text>
               </View>
-              <Pressable onPress={() => setComposer(null)} hitSlop={12}>
+              <Pressable
+                onPress={() => setComposer(null)}
+                hitSlop={12}
+                accessibilityRole="button"
+                accessibilityLabel="Close activity composer"
+              >
                 <Ionicons name="close" size={22} color={colors.body} />
               </Pressable>
             </View>
@@ -507,16 +1001,25 @@ export function ChatScreen() {
                   placeholder="What always makes me smile?"
                   placeholderTextColor={colors.muted}
                   style={styles.sheetInput}
+                  maxLength={500}
                   autoFocus
                 />
-                <Text style={styles.formLabel}>THE ANSWER</Text>
-                <TextInput
-                  value={answer}
-                  onChangeText={setAnswer}
-                  placeholder="Add the answer for later"
-                  placeholderTextColor={colors.muted}
-                  style={styles.sheetInput}
-                />
+                {!isAuthenticated ? (
+                  <>
+                    <Text style={styles.formLabel}>THE ANSWER</Text>
+                    <TextInput
+                      value={answer}
+                      onChangeText={setAnswer}
+                      placeholder="Add the answer for later"
+                      placeholderTextColor={colors.muted}
+                      style={styles.sheetInput}
+                    />
+                  </>
+                ) : (
+                  <Text style={styles.helperCopy}>
+                    The question is shared now. Answers stay private until the trivia flow is ready.
+                  </Text>
+                )}
                 <Text style={styles.formLabel}>PICK A CATEGORY</Text>
                 <ScrollView horizontal showsHorizontalScrollIndicator={false} style={styles.chipScroll}>
                   {categories.map((item) => (
@@ -540,6 +1043,7 @@ export function ChatScreen() {
                   placeholder="A little thing to work toward"
                   placeholderTextColor={colors.muted}
                   style={styles.sheetInput}
+                  maxLength={120}
                   autoFocus
                 />
                 <Text style={styles.formLabel}>WHAT DOES IT LOOK LIKE?</Text>
@@ -549,8 +1053,13 @@ export function ChatScreen() {
                   placeholder="One phone-free date every week"
                   placeholderTextColor={colors.muted}
                   style={styles.sheetInput}
+                  maxLength={1000}
                 />
-                <Text style={styles.helperCopy}>Creating a shared goal earns you 15 XP.</Text>
+                <Text style={styles.helperCopy}>
+                  {isAuthenticated
+                    ? "Share a goal idea here. Goal tracking arrives in a later phase."
+                    : "Creating a shared goal earns you 15 XP."}
+                </Text>
               </>
             )}
             {composer === "appreciation" && (
@@ -563,6 +1072,22 @@ export function ChatScreen() {
                   placeholderTextColor={colors.muted}
                   style={[styles.sheetInput, styles.noteInput]}
                   multiline
+                  maxLength={1000}
+                  autoFocus
+                />
+              </>
+            )}
+            {composer === "memory" && (
+              <>
+                <Text style={styles.formLabel}>A MOMENT TO KEEP</Text>
+                <TextInput
+                  value={memory}
+                  onChangeText={setMemory}
+                  placeholder="A tiny detail from a day you want to remember…"
+                  placeholderTextColor={colors.muted}
+                  style={[styles.sheetInput, styles.noteInput]}
+                  multiline
+                  maxLength={1000}
                   autoFocus
                 />
               </>
@@ -577,18 +1102,45 @@ export function ChatScreen() {
                   Share how connected you felt, what went well, and one thing to make even better.
                 </Text>
                 <Pressable
-                  onPress={() => useBondStore.getState().setScreen("checkin")}
-                  style={styles.primaryAction}
+                  onPress={() => {
+                    if (isAuthenticated) {
+                      void createActivity();
+                    } else {
+                      useBondStore.getState().setScreen("checkin");
+                    }
+                  }}
+                  disabled={posting}
+                  style={[styles.primaryAction, posting && { opacity: 0.7 }]}
                 >
-                  <Text style={styles.primaryActionText}>Start our check-in</Text>
-                  <Ionicons name="arrow-forward" size={16} color={colors.white} />
+                  {posting ? (
+                    <ActivityIndicator color={colors.white} />
+                  ) : (
+                    <>
+                      <Text style={styles.primaryActionText}>
+                        {isAuthenticated ? "Share a check-in prompt" : "Start our check-in"}
+                      </Text>
+                      <Ionicons name="arrow-forward" size={16} color={colors.white} />
+                    </>
+                  )}
                 </Pressable>
               </View>
             )}
+                  {activityError ? (
+                    <View style={styles.activityError} accessibilityRole="alert">
+                      <Text style={styles.connectionError}>{activityError}</Text>
+                    </View>
+                  ) : null}
             {composer !== "checkin" && (
               <Pressable
                 onPress={createActivity}
-                disabled={posting}
+                disabled={
+                  posting ||
+                  (composer === "trivia" &&
+                    (!question.trim() || (!isAuthenticated && !answer.trim()))) ||
+                  (composer === "goal" && !goalTitle.trim()) ||
+                  (composer === "appreciation" && !note.trim()) ||
+                  (composer === "memory" && !memory.trim())
+                }
                 style={[styles.primaryAction, posting && { opacity: 0.7 }]}
               >
                 {posting ? (
@@ -597,10 +1149,18 @@ export function ChatScreen() {
                   <>
                     <Text style={styles.primaryActionText}>
                       {composer === "trivia"
-                        ? "Send to our chat"
+                        ? isAuthenticated
+                          ? "Share question"
+                          : "Send to our chat"
                         : composer === "goal"
-                          ? "Create our goal · 15 XP"
-                          : "Send appreciation"}
+                          ? isAuthenticated
+                            ? "Share a goal idea"
+                            : "Create our goal · 15 XP"
+                          : composer === "appreciation"
+                            ? "Send appreciation"
+                            : composer === "memory"
+                              ? "Keep this memory"
+                              : "Share check-in"}
                     </Text>
                     <Ionicons name="arrow-forward" size={16} color={colors.white} />
                   </>
@@ -610,11 +1170,13 @@ export function ChatScreen() {
           </Pressable>
         </Pressable>
       </Modal>
-      <NotificationsSheet
-        visible={notificationsVisible}
-        onClose={() => setNotificationsVisible(false)}
-        partnerName={partnerName}
-      />
+      {!isAuthenticated ? (
+        <NotificationsSheet
+          visible={notificationsVisible}
+          onClose={() => setNotificationsVisible(false)}
+          partnerName={partnerName}
+        />
+      ) : null}
     </KeyboardAvoidingView>
   );
 }
@@ -672,6 +1234,7 @@ const styles = StyleSheet.create({
   titleAmp: { color: colors.pink, fontFamily: font.bold },
   statusRow: { flexDirection: "row", alignItems: "center", gap: 5, marginTop: 3 },
   statusDot: { width: 5, height: 5, borderRadius: 3, backgroundColor: colors.success },
+  statusDotOffline: { backgroundColor: colors.muted },
   statusCopy: { color: colors.muted, fontFamily: font.medium, fontSize: 10 },
   headerButton: {
     width: 40,
@@ -703,6 +1266,49 @@ const styles = StyleSheet.create({
     fontFamily: font.bold,
     fontSize: 8,
     letterSpacing: 1,
+  },
+  connectionBanner: {
+    flexDirection: "row",
+    alignItems: "center",
+    justifyContent: "space-between",
+    gap: 10,
+    marginHorizontal: 18,
+    marginBottom: 8,
+    paddingHorizontal: 11,
+    paddingVertical: 8,
+    borderRadius: 12,
+    backgroundColor: "#FFF4F7",
+  },
+  connectionError: {
+    flex: 1,
+    color: "#A13C56",
+    fontFamily: font.medium,
+    fontSize: 10,
+    lineHeight: 15,
+  },
+  retryButton: {
+    paddingHorizontal: 9,
+    paddingVertical: 6,
+    borderRadius: 9,
+    backgroundColor: colors.white,
+  },
+  retryButtonText: { color: colors.pinkDark, fontFamily: font.bold, fontSize: 10 },
+  sendErrorRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 8,
+    marginHorizontal: 18,
+    marginBottom: 7,
+    padding: 9,
+    borderRadius: 12,
+    backgroundColor: "#FFF4F7",
+  },
+  activityError: {
+    marginTop: 10,
+    paddingHorizontal: 10,
+    paddingVertical: 8,
+    borderRadius: 10,
+    backgroundColor: "#FFF4F7",
   },
   feed: { flex: 1 },
   feedContent: { paddingHorizontal: 18, paddingTop: 10, paddingBottom: 12, gap: 12 },
@@ -844,17 +1450,6 @@ const styles = StyleSheet.create({
   revealButtonText: { color: colors.white, fontFamily: font.bold, fontSize: 11 },
   waitingAnswer: { flexDirection: "row", gap: 7, alignItems: "center", marginTop: 12 },
   waitingText: { color: colors.muted, fontFamily: font.medium, fontSize: 10 },
-  activityReaction: {
-    position: "absolute",
-    right: 10,
-    bottom: -11,
-    backgroundColor: colors.white,
-    paddingHorizontal: 6,
-    paddingVertical: 3,
-    borderRadius: 10,
-    borderWidth: 1,
-    borderColor: colors.line,
-  },
   goalMessageCard: { borderColor: "#DFEEE4" },
   activityDescription: {
     color: colors.body,
@@ -908,7 +1503,6 @@ const styles = StyleSheet.create({
     maxWidth: "90%",
   },
   appreciationEmoji: { position: "absolute", right: 13, top: 13, fontSize: 19 },
-  appreciationHeart: { fontSize: 11, marginTop: 8 },
   typingRow: {
     flexDirection: "row",
     alignItems: "center",
@@ -971,10 +1565,16 @@ const styles = StyleSheet.create({
   },
   sendDisabled: { opacity: 0.5 },
   activityShortcuts: {
-    flexDirection: "row",
-    justifyContent: "center",
+    flexGrow: 0,
     paddingTop: 10,
     paddingBottom: 9,
+  },
+  shortcutContainer: {
+    flexDirection: "row",
+    justifyContent: "center",
+    alignItems: "center",
+    alignSelf: "center",
+    paddingHorizontal: 10,
     gap: 9,
   },
   shortcut: {

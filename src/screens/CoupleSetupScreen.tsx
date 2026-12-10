@@ -14,6 +14,7 @@ import {
   View,
 } from "react-native";
 import { sendMagicLink, signOut } from "../services/auth";
+import { ChatScreen } from "./ChatScreen";
 import {
   acceptPartnerInvitation,
   cancelPartnerInvitation,
@@ -43,15 +44,6 @@ function formatExpiry(value: string) {
     hour: "numeric",
     minute: "2-digit",
   });
-}
-
-function initials(name: string) {
-  return name
-    .trim()
-    .split(/\s+/)
-    .slice(0, 2)
-    .map((part) => part[0]?.toUpperCase() ?? "")
-    .join("");
 }
 
 export function CoupleSetupScreen({
@@ -188,6 +180,17 @@ export function CoupleSetupScreen({
     ? new Date(outgoing.expires_at).getTime() <= Date.now()
     : false;
 
+  if (coupleQuery.data) {
+    return (
+      <ChatScreen
+        session={session}
+        coupleInfo={coupleQuery.data}
+        onSignOut={handleSignOut}
+        signOutError={signOutError}
+      />
+    );
+  }
+
   return (
     <KeyboardAvoidingView
       style={styles.screen}
@@ -250,34 +253,6 @@ export function CoupleSetupScreen({
               <Pressable onPress={retryQueries} style={styles.inlineButton}>
                 <Text style={styles.inlineButtonText}>Try again</Text>
               </Pressable>
-            </View>
-          </View>
-        ) : null}
-
-        {!isLoading && !loadError && coupleQuery.data ? (
-          <View style={styles.connectedCard}>
-            <View style={styles.connectedIcon}>
-              <Ionicons name="people" size={24} color={colors.success} />
-            </View>
-            <Text style={styles.connectedEyebrow}>YOUR SHARED SPACE</Text>
-            <Text style={styles.connectedTitle}>You're connected.</Text>
-            <Text style={styles.connectedCopy}>
-              You and {coupleQuery.data.partner_name} are together in Bond.
-              Couple chat and shared activities will arrive in the next phase.
-            </Text>
-            <View style={styles.partnerRow}>
-              <View style={styles.partnerAvatar}>
-                <Text style={styles.partnerInitials}>
-                  {initials(coupleQuery.data.partner_name) || "♥"}
-                </Text>
-              </View>
-              <View style={styles.partnerDetails}>
-                <Text style={styles.partnerName}>
-                  {coupleQuery.data.partner_name}
-                </Text>
-                <Text style={styles.partnerCaption}>Your Bond partner</Text>
-              </View>
-              <Ionicons name="checkmark-circle" size={20} color={colors.success} />
             </View>
           </View>
         ) : null}
@@ -713,55 +688,6 @@ const styles = StyleSheet.create({
   },
   inlineButton: { alignSelf: "flex-start", marginTop: 8, paddingVertical: 5 },
   inlineButtonText: { color: colors.purple, fontFamily: font.bold, fontSize: 10 },
-  connectedCard: {
-    backgroundColor: colors.white,
-    borderRadius: 20,
-    borderWidth: 1,
-    borderColor: colors.line,
-    padding: 19,
-    marginTop: 25,
-    alignItems: "flex-start",
-  },
-  connectedIcon: {
-    width: 46,
-    height: 46,
-    borderRadius: 16,
-    backgroundColor: "#EFFAF3",
-    alignItems: "center",
-    justifyContent: "center",
-    marginBottom: 16,
-  },
-  connectedEyebrow: { color: colors.success, fontFamily: font.bold, fontSize: 8, letterSpacing: 1.1 },
-  connectedTitle: { color: colors.ink, fontFamily: font.bold, fontSize: 23, marginTop: 5 },
-  connectedCopy: {
-    color: colors.body,
-    fontFamily: font.medium,
-    fontSize: 11,
-    lineHeight: 17,
-    marginTop: 5,
-  },
-  partnerRow: {
-    flexDirection: "row",
-    alignItems: "center",
-    width: "100%",
-    backgroundColor: colors.canvas,
-    borderRadius: 15,
-    padding: 11,
-    marginTop: 17,
-    gap: 10,
-  },
-  partnerAvatar: {
-    width: 40,
-    height: 40,
-    borderRadius: 15,
-    backgroundColor: colors.lilac,
-    alignItems: "center",
-    justifyContent: "center",
-  },
-  partnerInitials: { color: colors.purple, fontFamily: font.bold, fontSize: 12 },
-  partnerDetails: { flex: 1 },
-  partnerName: { color: colors.ink, fontFamily: font.bold, fontSize: 11 },
-  partnerCaption: { color: colors.muted, fontFamily: font.medium, fontSize: 9, marginTop: 2 },
   errorCard: {
     flexDirection: "row",
     alignItems: "flex-start",

@@ -45,6 +45,81 @@ export type Database = {
         };
         Relationships: [];
       };
+      messages: {
+        Row: {
+          id: string;
+          couple_id: string;
+          sender_id: string;
+          message_type: string;
+          content: Json;
+          client_nonce: string;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          couple_id: string;
+          sender_id: string;
+          message_type: string;
+          content: Json;
+          client_nonce: string;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          couple_id?: string;
+          sender_id?: string;
+          message_type?: string;
+          content?: Json;
+          client_nonce?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      message_reactions: {
+        Row: {
+          message_id: string;
+          couple_id: string;
+          user_id: string;
+          reaction: string;
+          created_at: string;
+        };
+        Insert: {
+          message_id: string;
+          couple_id: string;
+          user_id: string;
+          reaction: string;
+          created_at?: string;
+        };
+        Update: {
+          message_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          reaction?: string;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      message_reads: {
+        Row: {
+          message_id: string;
+          couple_id: string;
+          user_id: string;
+          read_at: string;
+        };
+        Insert: {
+          message_id: string;
+          couple_id: string;
+          user_id: string;
+          read_at?: string;
+        };
+        Update: {
+          message_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          read_at?: string;
+        };
+        Relationships: [];
+      };
       partner_invitations: {
         Row: {
           id: string;
@@ -152,6 +227,14 @@ export type Database = {
       };
       is_active_couple_member: {
         Args: { p_couple_id: string };
+        Returns: boolean;
+      };
+      mark_chat_messages_read: {
+        Args: { p_couple_id: string; p_message_ids: string[] };
+        Returns: number;
+      };
+      set_message_reaction: {
+        Args: { p_message_id: string; p_reaction: string | null };
         Returns: boolean;
       };
     };

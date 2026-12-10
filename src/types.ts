@@ -1,3 +1,5 @@
+import type { Json } from "./types/database.types";
+
 export type AppScreen =
   | "welcome"
   | "quiz"
@@ -23,10 +25,7 @@ export type MessageType =
   | "STREAK"
   | "SYSTEM";
 
-export type MessageContent = Record<
-  string,
-  string | number | boolean | null
->;
+export type MessageContent = Record<string, Json | undefined>;
 
 export interface UserProfile {
   id: string;
@@ -76,6 +75,7 @@ export interface BondMessage {
   content: MessageContent;
   created_at: string;
   reaction?: "heart" | null;
+  my_reaction?: "heart" | null;
   read?: boolean;
 }
 
