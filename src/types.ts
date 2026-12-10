@@ -46,6 +46,28 @@ export interface Couple {
   created_at: string;
 }
 
+export interface CoupleSummary {
+  couple_id: string;
+  partner_id: string;
+  partner_name: string;
+  partner_avatar_url: string | null;
+  created_at: string;
+}
+
+export type PartnerInvitationStatus =
+  | "pending"
+  | "expired"
+  | "cancelled"
+  | "accepted";
+
+export interface PartnerInvitation {
+  invitation_id: string;
+  inviter_name: string;
+  inviter_avatar_url: string | null;
+  expires_at: string;
+  status: PartnerInvitationStatus;
+}
+
 export interface BondMessage {
   id: string;
   couple_id: string;

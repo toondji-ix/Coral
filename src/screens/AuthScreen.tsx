@@ -19,12 +19,14 @@ interface AuthScreenProps {
   sessionError: string | null;
   clearSessionError: () => void;
   onContinueDemo: () => void;
+  invitationId?: string | null;
 }
 
 export function AuthScreen({
   sessionError,
   clearSessionError,
   onContinueDemo,
+  invitationId = null,
 }: AuthScreenProps) {
   const [email, setEmail] = useState("");
   const [busy, setBusy] = useState<"email" | "google" | null>(null);
@@ -44,7 +46,7 @@ export function AuthScreen({
     setFormError(null);
     clearSessionError();
     try {
-      await sendMagicLink(normalizedEmail);
+      await sendMagicLink(normalizedEmail, invitationId);
       setNotice(`Check ${normalizedEmail} for your secure sign-in link.`);
     } catch (error) {
       setFormError(
@@ -111,7 +113,9 @@ export function AuthScreen({
           Make room{"\n"}for <Text style={styles.pink}>us.</Text>
         </Text>
         <Text style={styles.description}>
-          Sign in to keep your relationship space private and in sync.
+          {invitationId
+            ? "Sign in with the email address your partner invited to join your private space."
+            : "Sign in to keep your relationship space private and in sync."}
         </Text>
 
         <View style={styles.form}>

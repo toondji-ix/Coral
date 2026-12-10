@@ -9,8 +9,44 @@ WebBrowser.maybeCompleteAuthSession();
 const handledCallbacks = new Set<string>();
 const inFlightCallbacks = new Map<string, Promise<void>>();
 
-export function getAuthRedirectUrl() {
-  return Linking.createURL("auth/callback", { scheme: "bond" });
+export function getAuthRedirectUrl(invitationId?: string) {
+  return Linking.createURL("auth/callback", {
+    scheme: "bond",
+    ...(invitationId
+      ? { queryParams: { invitation_id: invitationId } }
+      : {}),
+  });
+}
+
+export function getInvitationIdFromAuthUrl(value: string) {
+  try {
+    return new URL(value).searchParams.get("invitation_id");
+  } catch {
+    return null;
+  }
+}
+
+export function clearAuthCallbackParameters(value: string) {
+  const url = new URL(value);
+  [
+    "code",
+    "token_hash",
+    "type",
+    "access_token",
+    "refresh_token",
+    "error",
+    "error_description",
+    "error_code",
+    "error_code",
+  ].forEach((key) => url.searchParams.delete(key));
+  url.hash = "";
+  return `${url.pathname}${url.search}`;
+}
+
+export function clearInvitationIdFromAuthUrl(value: string) {
+  const url = new URL(value);
+  url.searchParams.delete("invitation_id");
+  return `${url.pathname}${url.search}`;
 }
 
 export function isAuthCallbackUrl(value: string) {
@@ -26,11 +62,32 @@ export function isAuthCallbackUrl(value: string) {
   }
 }
 
-export async function sendMagicLink(email: string) {
+export function hasAuthCallbackPayload(value: string) {
+  try {
+    const url = new URL(value);
+    const query = new URLSearchParams(url.search);
+    const fragment = new URLSearchParams(url.hash.replace(/^#/, ""));
+    return [
+      "code",
+      "token_hash",
+      "access_token",
+      "refresh_token",
+      "error",
+      "error_description",
+    ].some((key) => query.has(key) || fragment.has(key));
+  } catch {
+    return false;
+  }
+}
+
+export async function sendMagicLink(
+  email: string,
+  invitationId?: string | null,
+) {
   const { error } = await getSupabaseClient().auth.signInWithOtp({
     email: email.trim(),
     options: {
-      emailRedirectTo: getAuthRedirectUrl(),
+      emailRedirectTo: getAuthRedirectUrl(invitationId ?? undefined),
       shouldCreateUser: true,
     },
   });

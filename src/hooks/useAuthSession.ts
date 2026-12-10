@@ -1,15 +1,27 @@
 import { useEffect, useState } from "react";
 import { AppState, Platform } from "react-native";
 import * as Linking from "expo-linking";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import { Session } from "@supabase/supabase-js";
-import { handleAuthCallback, isAuthCallbackUrl } from "../services/auth";
+import {
+  clearAuthCallbackParameters,
+  clearInvitationIdFromAuthUrl,
+  getInvitationIdFromAuthUrl,
+  hasAuthCallbackPayload,
+  handleAuthCallback,
+  isAuthCallbackUrl,
+} from "../services/auth";
 import { supabase } from "../services/supabaseClient";
+
+const pendingInvitationStorageKey = "bond.pending-invitation-id";
 
 interface AuthSessionState {
   session: Session | null;
   isLoading: boolean;
   error: string | null;
+  pendingInvitationId: string | null;
   clearError: () => void;
+  clearPendingInvitation: () => void;
 }
 
 function errorMessage(error: unknown) {
@@ -20,6 +32,9 @@ export function useAuthSession(): AuthSessionState {
   const [session, setSession] = useState<Session | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
+  const [pendingInvitationId, setPendingInvitationId] = useState<string | null>(
+    null,
+  );
 
   useEffect(() => {
     if (!supabase) {
@@ -31,17 +46,38 @@ export function useAuthSession(): AuthSessionState {
     const client = supabase;
     const {
       data: { subscription },
-    } = client.auth.onAuthStateChange((_event, nextSession) => {
+    } = client.auth.onAuthStateChange((event, nextSession) => {
       if (!active) return;
       setSession(nextSession);
       setIsLoading(false);
       if (nextSession) setError(null);
+      if (event === "SIGNED_OUT") {
+        setPendingInvitationId(null);
+        void AsyncStorage.removeItem(pendingInvitationStorageKey).catch(
+          (storageError: unknown) => {
+            if (active) setError(errorMessage(storageError));
+          },
+        );
+      }
     });
 
     const consumeCallback = async (url: string) => {
       if (!isAuthCallbackUrl(url)) return;
       try {
+        const invitationId = getInvitationIdFromAuthUrl(url);
+        if (invitationId) {
+          setPendingInvitationId(invitationId);
+          await AsyncStorage.setItem(pendingInvitationStorageKey, invitationId);
+        }
+        if (!hasAuthCallbackPayload(url)) return;
         await handleAuthCallback(url);
+        if (Platform.OS === "web" && typeof window !== "undefined") {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            clearAuthCallbackParameters(window.location.href),
+          );
+        }
         if (active) setError(null);
       } catch (callbackError) {
         if (active) setError(errorMessage(callbackError));
@@ -73,6 +109,12 @@ export function useAuthSession(): AuthSessionState {
 
     void (async () => {
       try {
+        const storedInvitationId = await AsyncStorage.getItem(
+          pendingInvitationStorageKey,
+        );
+        if (active && storedInvitationId) {
+          setPendingInvitationId(storedInvitationId);
+        }
         const initialUrl = await Linking.getInitialURL();
         if (initialUrl) await consumeCallback(initialUrl);
         if (Platform.OS === "web" && window.location.href) {
@@ -107,6 +149,26 @@ export function useAuthSession(): AuthSessionState {
     session,
     isLoading,
     error,
+    pendingInvitationId,
     clearError: () => setError(null),
+    clearPendingInvitation: () => {
+      setPendingInvitationId(null);
+      void AsyncStorage.removeItem(pendingInvitationStorageKey).catch(
+        (storageError: unknown) => {
+          setError(errorMessage(storageError));
+        },
+      );
+      if (
+        Platform.OS === "web" &&
+        typeof window !== "undefined" &&
+        isAuthCallbackUrl(window.location.href)
+      ) {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          clearInvitationIdFromAuthUrl(window.location.href),
+        );
+      }
+    },
   };
 }

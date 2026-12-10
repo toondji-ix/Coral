@@ -1,6 +1,10 @@
 import "react-native-url-polyfill/auto";
 import "./global.css";
-import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+import {
+  QueryClient,
+  QueryClientProvider,
+  useQuery,
+} from "@tanstack/react-query";
 import {
   Quicksand_400Regular,
   Quicksand_500Medium,
@@ -10,18 +14,20 @@ import {
 } from "@expo-google-fonts/quicksand";
 import { StatusBar } from "expo-status-bar";
 import { useEffect, useState } from "react";
-import { ActivityIndicator, Text, View } from "react-native";
+import { ActivityIndicator, View } from "react-native";
 import { SafeAreaProvider, SafeAreaView } from "react-native-safe-area-context";
 import { BottomNav } from "./src/components/BottomNav";
 import { useAuthSession } from "./src/hooks/useAuthSession";
 import { AuthScreen } from "./src/screens/AuthScreen";
 import { CheckInScreen } from "./src/screens/CheckInScreen";
 import { ChatScreen } from "./src/screens/ChatScreen";
+import { CoupleSetupScreen } from "./src/screens/CoupleSetupScreen";
 import { DashboardScreen } from "./src/screens/DashboardScreen";
 import { GoalsScreen } from "./src/screens/GoalsScreen";
 import { OnboardingScreen } from "./src/screens/OnboardingScreen";
 import { ProfileSetupScreen } from "./src/screens/ProfileSetupScreen";
 import { useBondStore } from "./src/store/useBondStore";
+import { isProfileComplete, loadProfile } from "./src/services/profiles";
 import { colors, font } from "./src/theme";
 import { AppScreen } from "./src/types";
 
@@ -43,6 +49,14 @@ function AppShell() {
   const resetDemo = useBondStore((state) => state.resetDemo);
   const auth = useAuthSession();
   const [demoMode, setDemoMode] = useState(false);
+  const profileQuery = useQuery({
+    queryKey: ["profile", auth.session?.user.id],
+    queryFn: () => {
+      if (!auth.session) throw new Error("A signed-in session is required.");
+      return loadProfile(auth.session.user.id);
+    },
+    enabled: Boolean(auth.session),
+  });
 
   useEffect(() => {
     if (fontError) {
@@ -70,11 +84,19 @@ function AppShell() {
     return (
       <SafeAreaView className="flex-1 bg-white" edges={["top", "left", "right"]}>
         <StatusBar style="dark" />
-        <ProfileSetupScreen
-          session={auth.session}
-          sessionError={auth.error}
-          clearSessionError={auth.clearError}
-        />
+        {isProfileComplete(profileQuery.data) ? (
+          <CoupleSetupScreen
+            session={auth.session}
+            invitationId={auth.pendingInvitationId}
+            onClearInvitation={auth.clearPendingInvitation}
+          />
+        ) : (
+          <ProfileSetupScreen
+            session={auth.session}
+            sessionError={auth.error}
+            clearSessionError={auth.clearError}
+          />
+        )}
       </SafeAreaView>
     );
   }
@@ -86,6 +108,7 @@ function AppShell() {
         <AuthScreen
           sessionError={auth.error}
           clearSessionError={auth.clearError}
+          invitationId={auth.pendingInvitationId}
           onContinueDemo={() => {
             resetDemo();
             setDemoMode(true);

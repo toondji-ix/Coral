@@ -13,9 +13,12 @@ import {
 } from "react-native";
 import { signOut } from "../services/auth";
 import { getSupabaseClient } from "../services/supabaseClient";
+import {
+  loadProfile,
+  ProfileRow,
+} from "../services/profiles";
 import { colors, font } from "../theme";
 import { LoveLanguage } from "../types";
-import { Database } from "../types/database.types";
 
 const loveLanguages: LoveLanguage[] = [
   "Quality Time",
@@ -24,20 +27,8 @@ const loveLanguages: LoveLanguage[] = [
   "Receiving Gifts",
 ];
 
-type ProfileRow = Database["public"]["Tables"]["users"]["Row"];
-
 function isLoveLanguage(value: string | null): value is LoveLanguage {
   return loveLanguages.some((language) => language === value);
-}
-
-async function loadProfile(userId: string): Promise<ProfileRow | null> {
-  const { data, error } = await getSupabaseClient()
-    .from("users")
-    .select("*")
-    .eq("id", userId)
-    .maybeSingle();
-  if (error) throw error;
-  return data;
 }
 
 interface ProfileSetupScreenProps {
