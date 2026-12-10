@@ -29,6 +29,10 @@ npm run start
 
 Press `w` for web, or open the project in Expo Go. Use `npm run typecheck` to check TypeScript.
 
+## Deploy to Vercel
+
+Import the repository into Vercel or deploy it with the Vercel CLI. The project builds the web app with `npm run build:web` and serves the static export from `dist`. Set `EXPO_PUBLIC_SUPABASE_URL` and `EXPO_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in the Vercel project's environment variables for Preview and Production deployments. These values are embedded in the client bundle; never use a Supabase secret or service-role key. Add the deployed Vercel URL (including its auth callback path as appropriate) to the Supabase Authentication redirect URL allowlist.
+
 ## Phase 1 behavior
 
 - Email magic links and Google OAuth create/restore a Supabase Auth session. Native session tokens use Expo SecureStore (stored in bounded chunks when needed); web sessions use browser local storage.
