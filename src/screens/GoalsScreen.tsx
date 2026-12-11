@@ -1,5 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useState } from "react";
+import { Session } from "@supabase/supabase-js";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -10,9 +12,33 @@ import {
   View,
 } from "react-native";
 import { mockApi, mockIds } from "../services/mockApi";
+import {
+  createDuoGoal,
+  DuoGoalAction,
+  loadDuoGoals,
+  subscribeToGoalChanges,
+  updateDuoGoal,
+} from "../services/goals";
 import { useBondStore } from "../store/useBondStore";
 import { colors, font } from "../theme";
-import { DuoGoal } from "../types";
+import { CoupleSummary, DuoGoal } from "../types";
+
+interface GoalsScreenProps {
+  session?: Session;
+  coupleInfo?: CoupleSummary;
+}
+
+function createClientNonce() {
+  return `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 14)}`;
+}
+
+function defaultTargetDate() {
+  const date = new Date();
+  date.setDate(date.getDate() + 30);
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${date.getFullYear()}-${month}-${day}`;
+}
 
 function GoalCard({
   goal,
@@ -49,7 +75,14 @@ function GoalCard({
           <Text style={styles.goalTitle}>{goal.title}</Text>
           <Text style={styles.goalDescription}>{goal.description}</Text>
         </View>
-        <Pressable onPress={onPause} hitSlop={9} accessibilityLabel="Pause or resume goal">
+        <Pressable
+          onPress={onPause}
+          hitSlop={9}
+          accessibilityRole="button"
+          accessibilityLabel={
+            goal.status === "Paused" ? "Resume goal" : "Pause goal"
+          }
+        >
           <Ionicons
             name={goal.status === "Paused" ? "play-circle-outline" : "ellipsis-horizontal"}
             size={21}
@@ -76,10 +109,14 @@ function GoalCard({
       </View>
       {!completed && (
         <View style={styles.goalActions}>
-          <Pressable onPress={onProgress} style={styles.progressButton}>
-            <Ionicons name="add" size={16} color={colors.pink} />
-            <Text style={styles.progressButtonText}>Update progress</Text>
-          </Pressable>
+          {goal.status === "Active" ? (
+            <Pressable onPress={onProgress} style={styles.progressButton}>
+              <Ionicons name="add" size={16} color={colors.pink} />
+              <Text style={styles.progressButtonText}>Update progress</Text>
+            </Pressable>
+          ) : (
+            <View style={{ flex: 1 }} />
+          )}
           <Pressable onPress={onComplete} style={styles.completeButton}>
             <Text style={styles.completeButtonText}>Complete</Text>
           </Pressable>
@@ -95,56 +132,144 @@ function GoalCard({
   );
 }
 
-export function GoalsScreen() {
+export function GoalsScreen({ session, coupleInfo }: GoalsScreenProps) {
   const [adding, setAdding] = useState(false);
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
+  const [targetDate, setTargetDate] = useState(defaultTargetDate);
   const [saving, setSaving] = useState(false);
-  const goals = useBondStore((state) => state.goals);
+  const [actionError, setActionError] = useState<string | null>(null);
+  const [realtimeError, setRealtimeError] = useState<string | null>(null);
+  const isAuthenticated = Boolean(session && coupleInfo);
+  const coupleId = coupleInfo?.couple_id ?? mockIds.couple;
+  const queryClient = useQueryClient();
+  const localGoals = useBondStore((state) => state.goals);
   const couple = useBondStore((state) => state.couple);
   const profile = useBondStore((state) => state.profile);
   const addGoal = useBondStore((state) => state.addGoal);
   const updateGoal = useBondStore((state) => state.updateGoal);
   const addMessage = useBondStore((state) => state.addMessage);
   const awardXp = useBondStore((state) => state.awardXp);
+  const goalsQuery = useQuery({
+    queryKey: ["duo-goals", coupleId],
+    queryFn: () => loadDuoGoals(coupleId),
+    enabled: isAuthenticated,
+  });
+  const goals = isAuthenticated ? goalsQuery.data ?? [] : localGoals;
+
+  useEffect(() => {
+    if (!isAuthenticated) return;
+    const unsubscribe = subscribeToGoalChanges(coupleId, () => {
+      void queryClient.invalidateQueries({ queryKey: ["duo-goals", coupleId] });
+      void queryClient.invalidateQueries({
+        queryKey: ["couple-dashboard", coupleId],
+      });
+    }, (status) => {
+      if (status === "SUBSCRIBED") {
+        setRealtimeError(null);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        setRealtimeError("Live goal updates are reconnecting.");
+      }
+    });
+    return unsubscribe;
+  }, [coupleId, isAuthenticated, queryClient]);
+
   const activeGoals = goals.filter((goal) => goal.status !== "Completed");
   const completedGoals = goals.filter((goal) => goal.status === "Completed");
 
   const createGoal = async () => {
     if (!title.trim()) return;
+    setActionError(null);
     setSaving(true);
     try {
-      const goal = await mockApi.createGoal(
-        couple?.id ?? mockIds.couple,
-        title.trim(),
-        description.trim() || "A little thing to work toward together",
-        "2026-12-31",
-      );
-      addGoal(goal);
-      awardXp(15);
-      const message = await mockApi.createMessage(
-        couple?.id ?? mockIds.couple,
-        profile?.id ?? mockIds.user,
-        "GOAL",
-        {
-          title: goal.title,
-          description: goal.description,
-          progress: goal.progress,
-        },
-      );
-      addMessage(message);
+      const cleanDescription =
+        description.trim() || "A little thing to work toward together";
+      if (isAuthenticated) {
+        await createDuoGoal(
+          coupleId,
+          title.trim(),
+          cleanDescription,
+          targetDate,
+          createClientNonce(),
+        );
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["duo-goals", coupleId] }),
+          queryClient.invalidateQueries({
+            queryKey: ["couple-dashboard", coupleId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["messages", coupleId, session?.user.id],
+          }),
+        ]);
+      } else {
+        const goal = await mockApi.createGoal(
+          couple?.id ?? mockIds.couple,
+          title.trim(),
+          cleanDescription,
+          targetDate,
+        );
+        addGoal(goal);
+        awardXp(15);
+        const message = await mockApi.createMessage(
+          couple?.id ?? mockIds.couple,
+          profile?.id ?? mockIds.user,
+          "GOAL",
+          {
+            title: goal.title,
+            description: goal.description,
+            progress: goal.progress,
+          },
+        );
+        addMessage(message);
+      }
       setTitle("");
       setDescription("");
+      setTargetDate(defaultTargetDate());
       setAdding(false);
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The goal could not be created.",
+      );
     } finally {
       setSaving(false);
     }
   };
 
-  const completeGoal = (goal: DuoGoal) => {
-    if (goal.status === "Completed") return;
-    updateGoal(goal.id, { status: "Completed", progress: 100 });
-    awardXp(50);
+  const changeGoal = async (
+    goal: DuoGoal,
+    action: DuoGoalAction,
+    progress: number | null = null,
+  ) => {
+    setActionError(null);
+    try {
+      if (isAuthenticated) {
+        await updateDuoGoal(goal.id, action, progress, createClientNonce());
+        await Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["duo-goals", coupleId] }),
+          queryClient.invalidateQueries({
+            queryKey: ["couple-dashboard", coupleId],
+          }),
+          queryClient.invalidateQueries({
+            queryKey: ["messages", coupleId, session?.user.id],
+          }),
+        ]);
+        return;
+      }
+      if (action === "progress" && progress !== null) {
+        updateGoal(goal.id, { progress });
+      } else if (action === "pause" || action === "resume") {
+        updateGoal(goal.id, {
+          status: action === "pause" ? "Paused" : "Active",
+        });
+      } else if (action === "complete") {
+        updateGoal(goal.id, { status: "Completed", progress: 100 });
+        awardXp(50);
+      }
+    } catch (error) {
+      setActionError(
+        error instanceof Error ? error.message : "The goal could not be updated.",
+      );
+    }
   };
 
   return (
@@ -178,7 +303,40 @@ export function GoalsScreen() {
         <Text style={styles.sectionTitle}>In progress</Text>
         <Text style={styles.countText}>{activeGoals.length} goals</Text>
       </View>
-      {activeGoals.length === 0 && (
+      {goalsQuery.isError && isAuthenticated ? (
+        <View style={styles.errorCard} accessibilityRole="alert">
+          <Text style={styles.errorText}>
+            {goalsQuery.error instanceof Error
+              ? goalsQuery.error.message
+              : "Shared goals could not be loaded."}
+          </Text>
+          <Pressable onPress={() => void goalsQuery.refetch()}>
+            <Text style={styles.retryText}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {actionError ? (
+        <View style={styles.errorCard} accessibilityRole="alert">
+          <Text style={styles.errorText}>{actionError}</Text>
+        </View>
+      ) : null}
+      {realtimeError ? (
+        <View style={styles.errorCard} accessibilityRole="alert">
+          <Text style={styles.errorText}>{realtimeError}</Text>
+          <Pressable onPress={() => void goalsQuery.refetch()}>
+            <Text style={styles.retryText}>Refresh goals</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {goalsQuery.isLoading && isAuthenticated ? (
+        <View style={styles.loadingRow}>
+          <ActivityIndicator color={colors.pink} />
+          <Text style={styles.emptyText}>Loading your shared goals…</Text>
+        </View>
+      ) : null}
+      {!goalsQuery.isLoading &&
+        !goalsQuery.isError &&
+        activeGoals.length === 0 && (
         <View style={styles.emptyCard}>
           <Text style={styles.emptyTitle}>A fresh page, together</Text>
           <Text style={styles.emptyText}>Add a shared goal to start dreaming up your next little adventure.</Text>
@@ -189,14 +347,16 @@ export function GoalsScreen() {
           key={goal.id}
           goal={goal}
           onProgress={() =>
-            updateGoal(goal.id, { progress: Math.min(goal.progress + 10, 100) })
+            void changeGoal(
+              goal,
+              "progress",
+              Math.min(goal.progress + 10, 99),
+            )
           }
           onPause={() =>
-            updateGoal(goal.id, {
-              status: goal.status === "Paused" ? "Active" : "Paused",
-            })
+            void changeGoal(goal, goal.status === "Paused" ? "resume" : "pause")
           }
-          onComplete={() => completeGoal(goal)}
+          onComplete={() => void changeGoal(goal, "complete")}
         />
       ))}
       {adding ? (
@@ -223,12 +383,22 @@ export function GoalsScreen() {
             style={styles.input}
             accessibilityLabel="Goal description"
           />
+          <TextInput
+            value={targetDate}
+            onChangeText={setTargetDate}
+            placeholder="Target date (YYYY-MM-DD)"
+            placeholderTextColor={colors.muted}
+            style={styles.input}
+            accessibilityLabel="Goal target date"
+            autoCapitalize="none"
+          />
           <Pressable
             onPress={createGoal}
-            disabled={!title.trim() || saving}
+            disabled={!title.trim() || !targetDate.trim() || saving}
             style={[
               styles.addGoalButton,
-              (!title.trim() || saving) && styles.buttonDisabled,
+              (!title.trim() || !targetDate.trim() || saving) &&
+                styles.buttonDisabled,
             ]}
           >
             {saving ? (
@@ -481,6 +651,25 @@ const styles = StyleSheet.create({
   },
   emptyTitle: { color: colors.ink, fontFamily: font.bold, fontSize: 13 },
   emptyText: { color: colors.body, fontFamily: font.medium, fontSize: 11, lineHeight: 16, marginTop: 6 },
+  errorCard: {
+    backgroundColor: "#FFF1F1",
+    borderRadius: 13,
+    padding: 12,
+    marginBottom: 10,
+  },
+  errorText: { color: "#A13C49", fontFamily: font.medium, fontSize: 10 },
+  retryText: {
+    color: colors.pinkDark,
+    fontFamily: font.bold,
+    fontSize: 10,
+    marginTop: 7,
+  },
+  loadingRow: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: 9,
+    paddingVertical: 14,
+  },
   footerNote: {
     color: colors.muted,
     fontFamily: font.medium,

@@ -171,6 +171,78 @@ export type Database = {
         };
         Relationships: [];
       };
+      duo_goals: {
+        Row: {
+          id: string;
+          couple_id: string;
+          created_by: string;
+          client_nonce: string;
+          title: string;
+          description: string;
+          progress: number;
+          status: string;
+          target_date: string;
+          created_at: string;
+          updated_at: string;
+          completed_at: string | null;
+        };
+        Insert: {
+          id?: string;
+          couple_id: string;
+          created_by: string;
+          client_nonce: string;
+          title: string;
+          description: string;
+          progress?: number;
+          status?: string;
+          target_date: string;
+          created_at?: string;
+          updated_at?: string;
+          completed_at?: string | null;
+        };
+        Update: {
+          id?: string;
+          couple_id?: string;
+          created_by?: string;
+          client_nonce?: string;
+          title?: string;
+          description?: string;
+          progress?: number;
+          status?: string;
+          target_date?: string;
+          created_at?: string;
+          updated_at?: string;
+          completed_at?: string | null;
+        };
+        Relationships: [];
+      };
+      duo_goal_xp_awards: {
+        Row: {
+          goal_id: string;
+          couple_id: string;
+          user_id: string;
+          award_type: string;
+          points: number;
+          awarded_at: string;
+        };
+        Insert: {
+          goal_id: string;
+          couple_id: string;
+          user_id: string;
+          award_type: string;
+          points: number;
+          awarded_at?: string;
+        };
+        Update: {
+          goal_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          award_type?: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Relationships: [];
+      };
       message_reactions: {
         Row: {
           message_id: string;
@@ -365,6 +437,38 @@ export type Database = {
           expected_answer: string | null;
           partner_response: string | null;
           xp_awarded: number;
+        }[];
+      };
+      create_duo_goal: {
+        Args: {
+          p_couple_id: string;
+          p_title: string;
+          p_description: string;
+          p_target_date: string;
+          p_client_nonce: string;
+        };
+        Returns: string;
+      };
+      update_duo_goal: {
+        Args: {
+          p_goal_id: string;
+          p_action: string;
+          p_progress: number | null;
+          p_client_nonce: string;
+        };
+        Returns: boolean;
+      };
+      get_couple_dashboard: {
+        Args: { p_couple_id: string };
+        Returns: {
+          total_goals: number;
+          active_goals: number;
+          average_goal_progress: number;
+          trivia_rounds: number;
+          trivia_revealed: number;
+          total_xp: number;
+          weekly_activities: number;
+          recent_activity: string;
         }[];
       };
     };

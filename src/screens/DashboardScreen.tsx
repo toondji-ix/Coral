@@ -1,6 +1,7 @@
 import { Ionicons } from "@expo/vector-icons";
-import { useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { Session } from "@supabase/supabase-js";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useEffect, useState } from "react";
 import {
   ActivityIndicator,
   Pressable,
@@ -11,9 +12,14 @@ import {
 } from "react-native";
 import { NotificationsSheet } from "../components/NotificationsSheet";
 import { mockApi } from "../services/mockApi";
+import {
+  CoupleDashboardStats,
+  loadCoupleDashboard,
+  subscribeToDashboardChanges,
+} from "../services/goals";
 import { useBondStore } from "../store/useBondStore";
 import { colors, font } from "../theme";
-import { AppScreen } from "../types";
+import { AppScreen, CoupleSummary } from "../types";
 
 const levels = [
   { name: "New Connection", threshold: 0, icon: "leaf-outline" as const },
@@ -23,12 +29,25 @@ const levels = [
   { name: "Soul Partners", threshold: 1000, icon: "infinite-outline" as const },
 ];
 
+type DashboardData =
+  | CoupleDashboardStats
+  | Awaited<ReturnType<typeof mockApi.getDashboard>>;
+
 interface DashboardScreenProps {
   onNavigate: (screen: AppScreen) => void;
+  session?: Session;
+  coupleInfo?: CoupleSummary;
 }
 
-export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
+export function DashboardScreen({
+  onNavigate,
+  session,
+  coupleInfo,
+}: DashboardScreenProps) {
   const [notificationsVisible, setNotificationsVisible] = useState(false);
+  const [realtimeError, setRealtimeError] = useState<string | null>(null);
+  const isAuthenticated = Boolean(session && coupleInfo);
+  const coupleId = coupleInfo?.couple_id;
   const profile = useBondStore((state) => state.profile);
   const partnerProfile = useBondStore((state) => state.partnerProfile);
   const streak = useBondStore((state) => state.streak);
@@ -36,20 +55,66 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
   const xp = useBondStore((state) => state.xp);
   const checkIn = useBondStore((state) => state.checkIn);
   const resetDemo = useBondStore((state) => state.resetDemo);
-  const dashboardQuery = useQuery({
-    queryKey: ["dashboard"],
-    queryFn: mockApi.getDashboard,
+  const queryClient = useQueryClient();
+  const dashboardQuery = useQuery<DashboardData>({
+    queryKey: isAuthenticated
+      ? ["couple-dashboard", coupleId]
+      : ["dashboard"],
+    queryFn: async () => {
+      if (isAuthenticated && coupleId) {
+        return loadCoupleDashboard(coupleId);
+      }
+      return mockApi.getDashboard();
+    },
+    enabled: !isAuthenticated || Boolean(coupleId),
   });
-  const currentLevel = [...levels].reverse().find((item) => xp >= item.threshold) ?? levels[0];
+  const liveStats =
+    dashboardQuery.data && "totalXp" in dashboardQuery.data
+      ? dashboardQuery.data
+      : undefined;
+  const demoStats =
+    dashboardQuery.data && "triviaAccuracy" in dashboardQuery.data
+      ? dashboardQuery.data
+      : undefined;
+  useEffect(() => {
+    if (!isAuthenticated || !coupleId) return;
+    const unsubscribe = subscribeToDashboardChanges(coupleId, () => {
+      void queryClient.invalidateQueries({
+        queryKey: ["couple-dashboard", coupleId],
+      });
+    }, (status) => {
+      if (status === "SUBSCRIBED") {
+        setRealtimeError(null);
+      } else if (status === "CHANNEL_ERROR" || status === "TIMED_OUT") {
+        setRealtimeError("Live dashboard updates are reconnecting.");
+      }
+    });
+    return unsubscribe;
+  }, [coupleId, isAuthenticated, queryClient]);
+  const totalXp = isAuthenticated ? liveStats?.totalXp ?? 0 : xp;
+  const currentLevel =
+    [...levels].reverse().find((item) => totalXp >= item.threshold) ?? levels[0];
   const currentLevelIndex = levels.findIndex((item) => item.name === currentLevel.name);
   const nextLevel = levels[currentLevelIndex + 1];
   const levelProgress = nextLevel
-    ? Math.min(100, Math.round(((xp - currentLevel.threshold) / (nextLevel.threshold - currentLevel.threshold)) * 100))
+    ? Math.min(100, Math.round(((totalXp - currentLevel.threshold) / (nextLevel.threshold - currentLevel.threshold)) * 100))
     : 100;
-  const activeGoals = goals.filter((goal) => goal.status !== "Completed");
-  const goalProgress = activeGoals.length
-    ? Math.round(activeGoals.reduce((sum, goal) => sum + goal.progress, 0) / activeGoals.length)
-    : 0;
+  const localActiveGoals = goals.filter((goal) => goal.status !== "Completed");
+  const activeGoalCount = isAuthenticated
+    ? liveStats?.activeGoals ?? 0
+    : localActiveGoals.length;
+  const goalProgress = isAuthenticated
+    ? liveStats?.averageGoalProgress ?? 0
+    : localActiveGoals.length
+      ? Math.round(
+          localActiveGoals.reduce((sum, goal) => sum + goal.progress, 0) /
+            localActiveGoals.length,
+        )
+      : 0;
+  const triviaProgress =
+    liveStats && liveStats.triviaRounds > 0
+      ? Math.round((liveStats.triviaRevealed / liveStats.triviaRounds) * 100)
+      : 0;
   const name = profile?.name || "you";
   const firstName = name.split(" ")[0];
 
@@ -62,30 +127,49 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
         </View>
         <Pressable
           style={styles.notificationButton}
-          onPress={() => setNotificationsVisible(true)}
-          accessibilityLabel="Open notifications"
+          onPress={() =>
+            isAuthenticated
+              ? onNavigate("chat")
+              : setNotificationsVisible(true)
+          }
+          accessibilityLabel={isAuthenticated ? "Open shared chat" : "Open notifications"}
         >
-          <Ionicons name="notifications-outline" size={21} color={colors.ink} />
-          <View style={styles.notificationDot} />
+          <Ionicons
+            name={isAuthenticated ? "chatbubble-ellipses-outline" : "notifications-outline"}
+            size={21}
+            color={colors.ink}
+          />
+          {!isAuthenticated ? <View style={styles.notificationDot} /> : null}
         </Pressable>
       </View>
 
       <View style={styles.streakCard}>
         <View style={styles.streakGlow} />
-        <View style={styles.streakText}>
-          <Text style={styles.streakEyebrow}>SHOWING UP FOR EACH OTHER</Text>
-          <View style={styles.streakNumberRow}>
-            <Text style={styles.streakNumber}>{streak.current_streak}</Text>
-            <Text style={styles.streakDays}>days</Text>
-            <Ionicons name="flame" size={25} color="#FFA35B" style={{ marginLeft: 6 }} />
+        {isAuthenticated ? (
+          <View style={styles.streakText}>
+            <Text style={styles.streakEyebrow}>SHOWING UP FOR EACH OTHER</Text>
+            <Text style={styles.streakCaption}>
+              Activity-based streaks are coming with weekly check-ins.
+            </Text>
           </View>
-          <Text style={styles.streakCaption}>A little more connected, every day.</Text>
-        </View>
-        <View style={styles.streakBadge}>
-          <Ionicons name="trophy" size={17} color="#E5A94F" />
-          <Text style={styles.bestLabel}>BEST</Text>
-          <Text style={styles.bestValue}>{streak.best_streak}</Text>
-        </View>
+        ) : (
+          <>
+            <View style={styles.streakText}>
+              <Text style={styles.streakEyebrow}>SHOWING UP FOR EACH OTHER</Text>
+              <View style={styles.streakNumberRow}>
+                <Text style={styles.streakNumber}>{streak.current_streak}</Text>
+                <Text style={styles.streakDays}>days</Text>
+                <Ionicons name="flame" size={25} color="#FFA35B" style={{ marginLeft: 6 }} />
+              </View>
+              <Text style={styles.streakCaption}>A little more connected, every day.</Text>
+            </View>
+            <View style={styles.streakBadge}>
+              <Ionicons name="trophy" size={17} color="#E5A94F" />
+              <Text style={styles.bestLabel}>BEST</Text>
+              <Text style={styles.bestValue}>{streak.best_streak}</Text>
+            </View>
+          </>
+        )}
       </View>
 
       <View style={styles.levelCard}>
@@ -95,11 +179,19 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
           </View>
           <View style={{ flex: 1 }}>
             <Text style={styles.levelKicker}>RELATIONSHIP LEVEL</Text>
-            <Text style={styles.levelName}>{currentLevel.name}</Text>
+            <Text style={styles.levelName}>
+              {isAuthenticated && dashboardQuery.isLoading
+                ? "Loading your level…"
+                : currentLevel.name}
+            </Text>
           </View>
           <View style={styles.xpPill}>
             <Ionicons name="sparkles" size={12} color={colors.purple} />
-            <Text style={styles.xpText}>{xp} XP</Text>
+            <Text style={styles.xpText}>
+              {isAuthenticated && dashboardQuery.isLoading
+                ? "— XP"
+                : `${totalXp} XP`}
+            </Text>
           </View>
         </View>
         <View style={styles.levelProgressTrack}>
@@ -107,11 +199,34 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
         </View>
         <View style={styles.levelProgressMeta}>
           <Text style={styles.levelMetaText}>
-            {nextLevel ? `${nextLevel.threshold - xp} XP to ${nextLevel.name}` : "You've reached the top together"}
+            {nextLevel
+              ? `${nextLevel.threshold - totalXp} XP to ${nextLevel.name}`
+              : "You've reached the top together"}
           </Text>
           <Text style={styles.levelMetaText}>{levelProgress}%</Text>
         </View>
       </View>
+
+      {isAuthenticated && dashboardQuery.isError ? (
+        <View style={styles.dashboardError} accessibilityRole="alert">
+          <Text style={styles.dashboardErrorText}>
+            {dashboardQuery.error instanceof Error
+              ? dashboardQuery.error.message
+              : "Your shared dashboard could not be loaded."}
+          </Text>
+          <Pressable onPress={() => void dashboardQuery.refetch()}>
+            <Text style={styles.dashboardRetry}>Try again</Text>
+          </Pressable>
+        </View>
+      ) : null}
+      {isAuthenticated && realtimeError ? (
+        <View style={styles.dashboardError} accessibilityRole="alert">
+          <Text style={styles.dashboardErrorText}>{realtimeError}</Text>
+          <Pressable onPress={() => void dashboardQuery.refetch()}>
+            <Text style={styles.dashboardRetry}>Refresh dashboard</Text>
+          </Pressable>
+        </View>
+      ) : null}
 
       <View style={styles.sectionHeader}>
         <Text style={styles.sectionTitle}>Growing together</Text>
@@ -125,13 +240,19 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
             </View>
             <Text style={styles.widgetTrend}>↗</Text>
           </View>
-          <Text style={styles.widgetValue}>{goalProgress}%</Text>
+          <Text style={styles.widgetValue}>
+            {isAuthenticated && !liveStats ? "—" : `${goalProgress}%`}
+          </Text>
           <Text style={styles.widgetLabel}>shared goal progress</Text>
           <View style={styles.miniTrack}>
             <View style={[styles.miniFill, { width: `${goalProgress}%`, backgroundColor: colors.success }]} />
           </View>
           <Pressable onPress={() => onNavigate("goals")} style={styles.widgetLink}>
-            <Text style={styles.widgetLinkText}>{activeGoals.length} goals in motion</Text>
+            <Text style={styles.widgetLinkText}>
+              {isAuthenticated && !liveStats
+                ? "Goal data unavailable"
+                : `${activeGoalCount} goals in motion`}
+            </Text>
             <Ionicons name="arrow-forward" size={12} color={colors.success} />
           </Pressable>
         </View>
@@ -146,15 +267,31 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
             <ActivityIndicator color={colors.purple} style={{ marginTop: 10, alignSelf: "flex-start" }} />
           ) : dashboardQuery.isError ? (
             <Text style={styles.widgetError}>Not available</Text>
+          ) : isAuthenticated ? (
+            <Text style={styles.widgetValue}>{triviaProgress}%</Text>
           ) : (
-            <Text style={styles.widgetValue}>{dashboardQuery.data?.triviaAccuracy}%</Text>
+            <Text style={styles.widgetValue}>{demoStats?.triviaAccuracy}%</Text>
           )}
-          <Text style={styles.widgetLabel}>trivia accuracy</Text>
+          <Text style={styles.widgetLabel}>
+            {isAuthenticated ? "trivia rounds revealed" : "trivia accuracy"}
+          </Text>
           <View style={styles.miniTrack}>
-            <View style={[styles.miniFill, { width: `${dashboardQuery.data?.triviaAccuracy ?? 0}%`, backgroundColor: colors.purple }]} />
+            <View
+              style={[
+                styles.miniFill,
+                {
+                  width: `${isAuthenticated ? triviaProgress : demoStats?.triviaAccuracy ?? 0}%`,
+                  backgroundColor: colors.purple,
+                },
+              ]}
+            />
           </View>
           <Pressable onPress={() => onNavigate("chat")} style={styles.widgetLink}>
-            <Text style={[styles.widgetLinkText, { color: colors.purple }]}>Keep discovering</Text>
+            <Text style={[styles.widgetLinkText, { color: colors.purple }]}>
+              {isAuthenticated
+                ? `${liveStats?.triviaRounds ?? 0} questions shared`
+                : "Keep discovering"}
+            </Text>
             <Ionicons name="arrow-forward" size={12} color={colors.purple} />
           </Pressable>
         </View>
@@ -170,14 +307,20 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
         <View style={styles.checkinCopy}>
           <Text style={styles.checkinKicker}>YOUR WEEKLY PAUSE</Text>
           <Text style={styles.checkinTitle}>
-            {checkIn ? "You made space for each other." : "How connected did you feel?"}
+            {isAuthenticated
+              ? "A weekly pause, coming soon."
+              : checkIn
+                ? "You made space for each other."
+                : "How connected did you feel?"}
           </Text>
           <Text style={styles.checkinText}>
-            {checkIn
-              ? "Your check-in is complete. Come back next week."
-              : "A few thoughtful minutes can make a big difference."}
+            {isAuthenticated
+              ? "Private weekly check-ins arrive in the next phase."
+              : checkIn
+                ? "Your check-in is complete. Come back next week."
+                : "A few thoughtful minutes can make a big difference."}
           </Text>
-          {!checkIn && (
+          {!isAuthenticated && !checkIn && (
             <Pressable onPress={() => onNavigate("checkin")} style={styles.checkinButton}>
               <Text style={styles.checkinButtonText}>Check in together</Text>
               <Ionicons name="arrow-forward" size={13} color={colors.white} />
@@ -193,50 +336,70 @@ export function DashboardScreen({ onNavigate }: DashboardScreenProps) {
         <View style={{ flex: 1 }}>
           <Text style={styles.activitySummaryTitle}>Little moments add up</Text>
           <Text style={styles.activitySummaryCopy}>
-            {dashboardQuery.data?.recentActivity ?? "Your connection, one day at a time"}
+            {isAuthenticated
+              ? liveStats?.recentActivity ?? "Your connection, one day at a time"
+              : demoStats?.recentActivity ?? "Your connection, one day at a time"}
           </Text>
         </View>
-        <Text style={styles.activityCount}>{dashboardQuery.data?.weeklyActivities ?? "—"}</Text>
+        <Text style={styles.activityCount}>
+          {isAuthenticated
+            ? liveStats?.weeklyActivities ?? "—"
+            : demoStats?.weeklyActivities ?? "—"}
+        </Text>
       </View>
 
-      <View style={styles.badgesRow}>
-        <Text style={styles.sectionTitle}>Little milestones</Text>
-        <View style={styles.badges}>
-          <View style={styles.badge}>
-            <View style={[styles.badgeIcon, { backgroundColor: colors.blush }]}>
-              <Ionicons name="flag" size={17} color={colors.pink} />
-            </View>
-            <Text style={styles.badgeName}>First goal</Text>
-          </View>
-          <View style={styles.badge}>
-            <View style={[styles.badgeIcon, { backgroundColor: "#FFF5E8" }]}>
-              <Ionicons name="flame" size={17} color="#E5A94F" />
-            </View>
-            <Text style={styles.badgeName}>7 day streak</Text>
-          </View>
-          <View style={styles.badge}>
-            <View style={[styles.badgeIcon, { backgroundColor: colors.lilac }]}>
-              <Ionicons name="sparkles" size={17} color={colors.purple} />
-            </View>
-            <Text style={styles.badgeName}>Trivia fans</Text>
+      {(!isAuthenticated ||
+        (liveStats &&
+          (liveStats.totalGoals > 0 || liveStats.triviaRounds > 0))) && (
+        <View style={styles.badgesRow}>
+          <Text style={styles.sectionTitle}>Little milestones</Text>
+          <View style={styles.badges}>
+            {(!isAuthenticated || (liveStats?.totalGoals ?? 0) > 0) && (
+              <View style={styles.badge}>
+                <View style={[styles.badgeIcon, { backgroundColor: colors.blush }]}>
+                  <Ionicons name="flag" size={17} color={colors.pink} />
+                </View>
+                <Text style={styles.badgeName}>First goal</Text>
+              </View>
+            )}
+            {!isAuthenticated && (
+              <View style={styles.badge}>
+                <View style={[styles.badgeIcon, { backgroundColor: "#FFF5E8" }]}>
+                  <Ionicons name="flame" size={17} color="#E5A94F" />
+                </View>
+                <Text style={styles.badgeName}>7 day streak</Text>
+              </View>
+            )}
+            {(!isAuthenticated || (liveStats?.triviaRounds ?? 0) > 0) && (
+              <View style={styles.badge}>
+                <View style={[styles.badgeIcon, { backgroundColor: colors.lilac }]}>
+                  <Ionicons name="sparkles" size={17} color={colors.purple} />
+                </View>
+                <Text style={styles.badgeName}>Trivia fans</Text>
+              </View>
+            )}
           </View>
         </View>
-      </View>
-      <Pressable
-        onPress={resetDemo}
-        style={styles.resetButton}
-        accessibilityRole="button"
-      >
-        <Text style={styles.resetText}>Start over with the demo</Text>
-      </Pressable>
+      )}
+      {!isAuthenticated && (
+        <Pressable
+          onPress={resetDemo}
+          style={styles.resetButton}
+          accessibilityRole="button"
+        >
+          <Text style={styles.resetText}>Start over with the demo</Text>
+        </Pressable>
+      )}
       <Text style={styles.footerNote}>
-        Little prompts, never pressure. Your space is just for you and {partnerProfile?.name ?? "your person"}.
+        Little prompts, never pressure. Your space is just for you and {coupleInfo?.partner_name ?? partnerProfile?.name ?? "your person"}.
       </Text>
-      <NotificationsSheet
-        visible={notificationsVisible}
-        onClose={() => setNotificationsVisible(false)}
-        partnerName={partnerProfile?.name ?? "your person"}
-      />
+      {!isAuthenticated && (
+        <NotificationsSheet
+          visible={notificationsVisible}
+          onClose={() => setNotificationsVisible(false)}
+          partnerName={partnerProfile?.name ?? "your person"}
+        />
+      )}
     </ScrollView>
   );
 }
@@ -305,6 +468,19 @@ const styles = StyleSheet.create({
   },
   bestLabel: { color: "#E6D6DF", fontFamily: font.bold, fontSize: 7, letterSpacing: 1, marginTop: 3 },
   bestValue: { color: colors.white, fontFamily: font.bold, fontSize: 15, marginTop: 1 },
+  dashboardError: {
+    backgroundColor: "#FFF1F1",
+    borderRadius: 13,
+    padding: 12,
+    marginBottom: 15,
+  },
+  dashboardErrorText: { color: "#A13C49", fontFamily: font.medium, fontSize: 10 },
+  dashboardRetry: {
+    color: colors.pinkDark,
+    fontFamily: font.bold,
+    fontSize: 10,
+    marginTop: 7,
+  },
   levelCard: {
     backgroundColor: colors.white,
     borderRadius: 19,

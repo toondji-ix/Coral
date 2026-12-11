@@ -13,7 +13,10 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { BottomNav } from "../components/BottomNav";
 import { sendMagicLink, signOut } from "../services/auth";
+import { DashboardScreen } from "./DashboardScreen";
+import { GoalsScreen } from "./GoalsScreen";
 import { ChatScreen } from "./ChatScreen";
 import {
   acceptPartnerInvitation,
@@ -24,6 +27,7 @@ import {
   loadMyOutgoingInvitation,
 } from "../services/couples";
 import { colors, font } from "../theme";
+import { AppScreen } from "../types";
 
 interface CoupleSetupScreenProps {
   session: Session;
@@ -57,6 +61,7 @@ export function CoupleSetupScreen({
   const [actionError, setActionError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [appScreen, setAppScreen] = useState<AppScreen>("chat");
 
   const coupleQuery = useQuery({
     queryKey: ["my-couple", userId],
@@ -182,12 +187,27 @@ export function CoupleSetupScreen({
 
   if (coupleQuery.data) {
     return (
-      <ChatScreen
-        session={session}
-        coupleInfo={coupleQuery.data}
-        onSignOut={handleSignOut}
-        signOutError={signOutError}
-      />
+      <View style={{ flex: 1 }}>
+        <View style={{ flex: 1 }}>
+          {appScreen === "goals" ? (
+            <GoalsScreen session={session} coupleInfo={coupleQuery.data} />
+          ) : appScreen === "dashboard" ? (
+            <DashboardScreen
+              session={session}
+              coupleInfo={coupleQuery.data}
+              onNavigate={setAppScreen}
+            />
+          ) : (
+            <ChatScreen
+              session={session}
+              coupleInfo={coupleQuery.data}
+              onSignOut={handleSignOut}
+              signOutError={signOutError}
+            />
+          )}
+        </View>
+        <BottomNav screen={appScreen} onNavigate={setAppScreen} />
+      </View>
     );
   }
 

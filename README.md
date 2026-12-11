@@ -8,7 +8,9 @@ Phases 1–3 are closed: magic-link and Google sign-in are confirmed working, ow
 
 Phase 4's private trivia question, response, reveal, history, and XP lifecycle is implemented. Trivia migration 5 is applied to the linked project; two-account database checks verified that answers remain hidden until reveal and that reveal awards 10 XP to each partner idempotently.
 
-After saving a profile, the app proceeds to partner setup. Once a couple is connected, signed-in users enter the persistent chat. The separate local prototype demo remains available.
+Phase 5 adds persistent DuoGoals, progress/pause/resume/completion activity in shared chat, idempotent goal rewards, and a live dashboard backed by couple-scoped data. The database prevents an account from being associated with a second couple, including after leaving its first couple.
+
+After saving a profile, the app proceeds to partner setup. Once a couple is connected, signed-in users can navigate between persistent chat, goals, and the live dashboard. The separate local prototype demo remains available.
 
 ## Run locally
 
@@ -32,8 +34,9 @@ Apply the migrations in order to your **development** Supabase project using the
 3. [`supabase/migrations/20261210130000_partner_invitations.sql`](./supabase/migrations/20261210130000_partner_invitations.sql) adds private partner invitations, couple membership, invitation/acceptance RPCs, expiry, uniqueness constraints, and couple-member RLS.
 4. [`supabase/migrations/20261210143000_chat.sql`](./supabase/migrations/20261210143000_chat.sql) adds couple-scoped messages, reactions, read receipts, idempotency keys, RLS, private typing-broadcast policies, and Realtime publication registration.
 5. [`supabase/migrations/20261210161825_trivia_lifecycle.sql`](./supabase/migrations/20261210161825_trivia_lifecycle.sql) adds couple-scoped trivia rounds, private answers/responses, reveal-gated history, idempotent XP awards, and Realtime updates.
+6. [`supabase/migrations/20261211083432_duo_goals_and_lifetime_couple_membership.sql`](./supabase/migrations/20261211083432_duo_goals_and_lifetime_couple_membership.sql) adds persistent couple-scoped goals, atomic goal updates and rewards, live dashboard statistics, Realtime updates, and a lifetime one-couple-per-account guard.
 
-The linked Coral project has migrations 1–5 applied. Apply migrations 1–5 in order to any other configured project before using the corresponding features.
+The linked Coral project has migrations 1–6 applied. Apply migrations 1–6 in order to any other configured project before using the corresponding features.
 
 Enable email sign-in and Google in Supabase **Authentication → Providers**. For Google, configure the OAuth client ID and secret in Supabase and add the callback URL shown by Supabase to the Google OAuth client's authorized redirect URIs. Add the app callback `bond://auth/callback` and your local web callback (usually `http://localhost:8081/auth/callback`) to the Supabase redirect URL allowlist. Expo Go may use an `exp://.../--/auth/callback` URL; allow the exact URL shown by the app during development. For native release/development builds, register the `bond` URL scheme with the OAuth provider and rebuild after changing native app configuration.
 
@@ -56,8 +59,11 @@ Import the repository into Vercel or deploy it with the Vercel CLI. The project 
 - A completed profile can send a partner invitation by email. The recipient signs in with the invited email and accepts to create a couple. Invitations expire after seven days; a sender or recipient can cancel a pending invitation, and the sender can resend it. A person can belong to one active couple at a time.
 - Couple and membership data are readable only by active members. Invitation records are readable by their sender; recipient details are revealed only through an email-matched invitation RPC.
 - In the authenticated path, chat messages and heart reactions persist in Supabase; the feed refreshes from Realtime, read receipts are recorded, and private couple-channel broadcasts drive the typing indicator. Failed sends can be retried with the same idempotency key.
-- Chat supports text, appreciation, text-only memory, goal-idea, trivia-question, and weekly-check-in prompt cards. Trivia questions use a private answer and response lifecycle: only the asker can reveal, both answers stay hidden until reveal, completed rounds appear in trivia history, and each partner receives 10 XP once. Expected answers and partner responses never enter public chat payloads. Goal tracking and check-in submissions remain later-phase work. Push notifications are not part of Phase 3.
-- Migration 4 must be applied before authenticated chat can load, and migration 5 must be applied before authenticated trivia is available. Both are applied to the linked Coral project.
+- Chat supports text, appreciation, text-only memory, goal-idea, trivia-question, and weekly-check-in prompt cards. Trivia questions use a private answer and response lifecycle: only the asker can reveal, both answers stay hidden until reveal, completed rounds appear in trivia history, and each partner receives 10 XP once. Expected answers and partner responses never enter public chat payloads. Weekly check-in submissions remain part of Phase 6. Push notifications are not part of Phase 3.
+- DuoGoals are stored per couple, award 15 XP to their creator and 50 XP to each active partner on completion, and publish creation/progress/pause/resume/completion activity to shared chat. Goal updates and XP awards are atomic; repeated requests cannot award duplicate XP.
+- The signed-in dashboard derives its goals, trivia completion, relationship level/XP, and weekly activity from couple-scoped database data. Streaks are not yet displayed as real counts; activity-based streak tracking is part of Phase 6.
+- The database enforces one lifetime couple association per account, not just one active membership. Invitations to previously coupled accounts are rejected. The migration stops with an explicit error if legacy duplicate memberships exist; resolve those records before retrying it.
+- Migration 4 must be applied before authenticated chat can load, migration 5 before authenticated trivia is available, and migration 6 before DuoGoals and the live dashboard are available. All six are applied to the linked Coral project.
 - Signing out returns to authentication.
 - **Explore the local prototype demo** opens the earlier mock onboarding/chat/goals/check-in experience. Its data is local and is not connected to authenticated accounts.
 
