@@ -243,6 +243,150 @@ export type Database = {
         };
         Relationships: [];
       };
+      couple_activity_days: {
+        Row: {
+          couple_id: string;
+          user_id: string;
+          activity_date: string;
+          source_type: string;
+          source_id: string | null;
+          created_at: string;
+        };
+        Insert: {
+          couple_id: string;
+          user_id: string;
+          activity_date: string;
+          source_type: string;
+          source_id?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          couple_id?: string;
+          user_id?: string;
+          activity_date?: string;
+          source_type?: string;
+          source_id?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      activity_xp_awards: {
+        Row: {
+          couple_id: string;
+          user_id: string;
+          activity_date: string;
+          points: number;
+          awarded_at: string;
+        };
+        Insert: {
+          couple_id: string;
+          user_id: string;
+          activity_date: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Update: {
+          couple_id?: string;
+          user_id?: string;
+          activity_date?: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Relationships: [];
+      };
+      weekly_checkins: {
+        Row: {
+          id: string;
+          couple_id: string;
+          week_start: string;
+          question_connection: string;
+          question_highlight: string;
+          question_nurture: string;
+          submission_count: number;
+          completed_at: string | null;
+          created_at: string;
+        };
+        Insert: {
+          id?: string;
+          couple_id: string;
+          week_start: string;
+          question_connection?: string;
+          question_highlight?: string;
+          question_nurture?: string;
+          submission_count?: number;
+          completed_at?: string | null;
+          created_at?: string;
+        };
+        Update: {
+          id?: string;
+          couple_id?: string;
+          week_start?: string;
+          question_connection?: string;
+          question_highlight?: string;
+          question_nurture?: string;
+          submission_count?: number;
+          completed_at?: string | null;
+          created_at?: string;
+        };
+        Relationships: [];
+      };
+      weekly_checkin_submissions: {
+        Row: {
+          id: string;
+          checkin_id: string;
+          couple_id: string;
+          user_id: string;
+          connection_rating: number;
+          went_well: string;
+          improve: string;
+          submitted_at: string;
+        };
+        Insert: {
+          id?: string;
+          checkin_id: string;
+          couple_id: string;
+          user_id: string;
+          connection_rating: number;
+          went_well: string;
+          improve: string;
+          submitted_at?: string;
+        };
+        Update: {
+          id?: string;
+          checkin_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          connection_rating?: number;
+          went_well?: string;
+          improve?: string;
+          submitted_at?: string;
+        };
+        Relationships: [];
+      };
+      weekly_checkin_xp_awards: {
+        Row: {
+          checkin_id: string;
+          couple_id: string;
+          user_id: string;
+          points: number;
+          awarded_at: string;
+        };
+        Insert: {
+          checkin_id: string;
+          couple_id: string;
+          user_id: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Update: {
+          checkin_id?: string;
+          couple_id?: string;
+          user_id?: string;
+          points?: number;
+          awarded_at?: string;
+        };
+        Relationships: [];
+      };
       message_reactions: {
         Row: {
           message_id: string;
@@ -470,6 +614,43 @@ export type Database = {
           weekly_activities: number;
           recent_activity: string;
         }[];
+      };
+      get_couple_streak: {
+        Args: { p_couple_id: string };
+        Returns: {
+          current_streak: number;
+          best_streak: number;
+          last_activity: string | null;
+        }[];
+      };
+      get_weekly_checkin: {
+        Args: { p_couple_id: string };
+        Returns: {
+          id: string;
+          week_start: string;
+          question_connection: string;
+          question_highlight: string;
+          question_nurture: string;
+          my_connection: number | null;
+          my_went_well: string | null;
+          my_improve: string | null;
+          my_submitted_at: string | null;
+          partner_submitted: boolean;
+          partner_connection: number | null;
+          partner_went_well: string | null;
+          partner_improve: string | null;
+          completed_at: string | null;
+          completion_xp: number;
+        }[];
+      };
+      submit_weekly_checkin: {
+        Args: {
+          p_couple_id: string;
+          p_connection: number;
+          p_went_well: string;
+          p_improve: string;
+        };
+        Returns: boolean;
       };
     };
     Enums: Record<string, never>;

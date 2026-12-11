@@ -18,6 +18,7 @@ import { sendMagicLink, signOut } from "../services/auth";
 import { DashboardScreen } from "./DashboardScreen";
 import { GoalsScreen } from "./GoalsScreen";
 import { ChatScreen } from "./ChatScreen";
+import { CheckInScreen } from "./CheckInScreen";
 import {
   acceptPartnerInvitation,
   cancelPartnerInvitation,
@@ -191,6 +192,12 @@ export function CoupleSetupScreen({
         <View style={{ flex: 1 }}>
           {appScreen === "goals" ? (
             <GoalsScreen session={session} coupleInfo={coupleQuery.data} />
+          ) : appScreen === "checkin" ? (
+            <CheckInScreen
+              session={session}
+              coupleInfo={coupleQuery.data}
+              onNavigate={setAppScreen}
+            />
           ) : appScreen === "dashboard" ? (
             <DashboardScreen
               session={session}
@@ -206,7 +213,10 @@ export function CoupleSetupScreen({
             />
           )}
         </View>
-        <BottomNav screen={appScreen} onNavigate={setAppScreen} />
+        <BottomNav
+          screen={appScreen === "checkin" ? "dashboard" : appScreen}
+          onNavigate={setAppScreen}
+        />
       </View>
     );
   }

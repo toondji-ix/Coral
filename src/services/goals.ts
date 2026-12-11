@@ -151,6 +151,10 @@ export function subscribeToDashboardChanges(
     "messages",
     "trivia_rounds",
     "trivia_xp_awards",
+    "couple_activity_days",
+    "activity_xp_awards",
+    "weekly_checkins",
+    "weekly_checkin_xp_awards",
   ] as const) {
     channel.on(
       "postgres_changes",

@@ -17,6 +17,11 @@ import {
   loadCoupleDashboard,
   subscribeToDashboardChanges,
 } from "../services/goals";
+import {
+  loadCoupleStreak,
+  loadWeeklyCheckIn,
+  WeeklyCheckInSnapshot,
+} from "../services/checkins";
 import { useBondStore } from "../store/useBondStore";
 import { colors, font } from "../theme";
 import { AppScreen, CoupleSummary } from "../types";
@@ -68,6 +73,24 @@ export function DashboardScreen({
     },
     enabled: !isAuthenticated || Boolean(coupleId),
   });
+  const streakQuery = useQuery({
+    queryKey: ["couple-streak", coupleId],
+    queryFn: () => {
+      if (!coupleId) throw new Error("A connected couple is required.");
+      return loadCoupleStreak(coupleId);
+    },
+    enabled: isAuthenticated && Boolean(coupleId),
+    staleTime: 0,
+  });
+  const weeklyCheckInQuery = useQuery<WeeklyCheckInSnapshot>({
+    queryKey: ["weekly-checkin", coupleId, session?.user.id],
+    queryFn: () => {
+      if (!coupleId) throw new Error("A connected couple is required.");
+      return loadWeeklyCheckIn(coupleId);
+    },
+    enabled: isAuthenticated && Boolean(coupleId),
+    staleTime: 0,
+  });
   const liveStats =
     dashboardQuery.data && "totalXp" in dashboardQuery.data
       ? dashboardQuery.data
@@ -81,6 +104,12 @@ export function DashboardScreen({
     const unsubscribe = subscribeToDashboardChanges(coupleId, () => {
       void queryClient.invalidateQueries({
         queryKey: ["couple-dashboard", coupleId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["couple-streak", coupleId],
+      });
+      void queryClient.invalidateQueries({
+        queryKey: ["weekly-checkin", coupleId],
       });
     }, (status) => {
       if (status === "SUBSCRIBED") {
@@ -146,12 +175,50 @@ export function DashboardScreen({
       <View style={styles.streakCard}>
         <View style={styles.streakGlow} />
         {isAuthenticated ? (
-          <View style={styles.streakText}>
-            <Text style={styles.streakEyebrow}>SHOWING UP FOR EACH OTHER</Text>
-            <Text style={styles.streakCaption}>
-              Activity-based streaks are coming with weekly check-ins.
-            </Text>
-          </View>
+          <>
+            <View style={styles.streakText}>
+              <Text style={styles.streakEyebrow}>SHOWING UP FOR EACH OTHER</Text>
+              {streakQuery.isLoading ? (
+                <ActivityIndicator
+                  color={colors.white}
+                  style={{ alignSelf: "flex-start", marginTop: 8 }}
+                />
+              ) : streakQuery.isError ? (
+                <Pressable onPress={() => void streakQuery.refetch()}>
+                  <Text style={styles.streakCaption}>
+                    Streak unavailable · Tap to retry
+                  </Text>
+                </Pressable>
+              ) : (
+                <>
+                  <View style={styles.streakNumberRow}>
+                    <Text style={styles.streakNumber}>
+                      {streakQuery.data?.current ?? 0}
+                    </Text>
+                    <Text style={styles.streakDays}>days</Text>
+                    <Ionicons
+                      name="flame"
+                      size={25}
+                      color="#FFA35B"
+                      style={{ marginLeft: 6 }}
+                    />
+                  </View>
+                  <Text style={styles.streakCaption}>
+                    A little more connected, every day.
+                  </Text>
+                </>
+              )}
+            </View>
+            {!streakQuery.isLoading && !streakQuery.isError ? (
+              <View style={styles.streakBadge}>
+                <Ionicons name="trophy" size={17} color="#E5A94F" />
+                <Text style={styles.bestLabel}>BEST</Text>
+                <Text style={styles.bestValue}>
+                  {streakQuery.data?.best ?? 0}
+                </Text>
+              </View>
+            ) : null}
+          </>
         ) : (
           <>
             <View style={styles.streakText}>
@@ -308,24 +375,82 @@ export function DashboardScreen({
           <Text style={styles.checkinKicker}>YOUR WEEKLY PAUSE</Text>
           <Text style={styles.checkinTitle}>
             {isAuthenticated
-              ? "A weekly pause, coming soon."
+              ? weeklyCheckInQuery.isError
+                ? "Your check-in is unavailable."
+                : weeklyCheckInQuery.isLoading
+                  ? "Opening your weekly pause…"
+                  : weeklyCheckInQuery.data?.completedAt
+                    ? "You made space for each other."
+                    : weeklyCheckInQuery.data?.mySubmittedAt
+                      ? `Waiting for ${coupleInfo?.partner_name ?? "your person"}`
+                      : weeklyCheckInQuery.data?.partnerSubmitted
+                        ? "Your partner is ready."
+                        : "How connected did you feel?"
               : checkIn
                 ? "You made space for each other."
                 : "How connected did you feel?"}
           </Text>
           <Text style={styles.checkinText}>
             {isAuthenticated
-              ? "Private weekly check-ins arrive in the next phase."
+              ? weeklyCheckInQuery.isError
+                ? "Your private check-in could not be loaded."
+                : weeklyCheckInQuery.isLoading
+                  ? "Getting this week's questions ready."
+                  : weeklyCheckInQuery.data?.completedAt
+                    ? `Your answers are revealed · +${weeklyCheckInQuery.data.completionXp} XP each.`
+                    : weeklyCheckInQuery.data?.mySubmittedAt
+                      ? "Your answers stay private until your partner checks in too."
+                      : weeklyCheckInQuery.data?.partnerSubmitted
+                        ? "Share your answers to reveal both together."
+                        : "A few thoughtful minutes can make a big difference."
               : checkIn
                 ? "Your check-in is complete. Come back next week."
                 : "A few thoughtful minutes can make a big difference."}
           </Text>
-          {!isAuthenticated && !checkIn && (
-            <Pressable onPress={() => onNavigate("checkin")} style={styles.checkinButton}>
+          {isAuthenticated && weeklyCheckInQuery.isError ? (
+            <Pressable
+              onPress={() => void weeklyCheckInQuery.refetch()}
+              style={styles.checkinButton}
+            >
+              <Text style={styles.checkinButtonText}>Try again</Text>
+              <Ionicons name="refresh" size={13} color={colors.white} />
+            </Pressable>
+          ) : isAuthenticated &&
+            weeklyCheckInQuery.data?.mySubmittedAt &&
+            !weeklyCheckInQuery.data.completedAt ? (
+            <Pressable
+              onPress={() => onNavigate("chat")}
+              style={styles.checkinButton}
+            >
+              <Text style={styles.checkinButtonText}>Nudge in chat</Text>
+              <Ionicons
+                name="chatbubble-ellipses-outline"
+                size={13}
+                color={colors.white}
+              />
+            </Pressable>
+          ) : isAuthenticated && !weeklyCheckInQuery.data?.completedAt ? (
+            <Pressable
+              onPress={() => onNavigate("checkin")}
+              style={styles.checkinButton}
+              disabled={weeklyCheckInQuery.isLoading}
+            >
+              <Text style={styles.checkinButtonText}>
+                {weeklyCheckInQuery.data?.partnerSubmitted
+                  ? "Share your answers"
+                  : "Check in together"}
+              </Text>
+              <Ionicons name="arrow-forward" size={13} color={colors.white} />
+            </Pressable>
+          ) : !isAuthenticated && !checkIn ? (
+            <Pressable
+              onPress={() => onNavigate("checkin")}
+              style={styles.checkinButton}
+            >
               <Text style={styles.checkinButtonText}>Check in together</Text>
               <Ionicons name="arrow-forward" size={13} color={colors.white} />
             </Pressable>
-          )}
+          ) : null}
         </View>
       </View>
 
